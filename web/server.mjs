@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 
 const publicFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/favicon.ico', ['favicon.ico', 'image/vnd.microsoft.icon']],
   ['/app.css', ['app.css', 'text/css; charset=utf-8']],
   ...['app', 'api', 'domain', 'store', 'view', 'qrcodegen', 'icons'].map(name =>
     ['/' + name + '.mjs', [name + '.mjs', 'text/javascript; charset=utf-8']]),
