@@ -130,7 +130,7 @@ export class Workspace {
       const batch=pendingRows(current);
       const reply=await request('sync',{
         entropy:Object.fromEntries([...active].map(team=>['t'+team,current.cursors['t'+team]||0])),
-        record_versions:1,bill_currency:1,_data:batch.map(change=>change.payload),
+        record_versions:1,bill_currency:1,card_statement_options:1,_data:batch.map(change=>change.payload),
       });
       if (!this.active) return;
       await this.edit(state=>applyPage(state,batch.map(change=>change.row),reply));

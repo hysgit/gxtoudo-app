@@ -3,7 +3,8 @@ import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { createWebServer } from '../server.mjs';
 import { fixture, listen } from './fixture.mjs';
-import { T, amount, decimal, applyPage, get, put, saveTask, taskViews, taskSnapshot, toggleTask, restoreTaskChecks } from '../public/domain.mjs';
+import { T, amount, decimal, applyPage, get, put, saveTask, taskViews, taskSnapshot, toggleTask, restoreTaskChecks,
+  creditCardEntries, creditCardPeriod, creditCardAmounts } from '../public/domain.mjs';
 import { markdown } from '../public/view.mjs';
 
 test('扫码会话由网页代理持有，同源请求可同步并读取附件', async t=>{
@@ -90,4 +91,28 @@ test('便签 Markdown 能展示链接和引用，原样转义 HTML 与危险链�
   assert.match(html,/href="https:\/\/example.com\/\?a=1&amp;b=2"/);
   assert.doesNotMatch(html,/href="javascript:|<img/);
   assert.match(html,/&lt;img/);
+});
+
+test('信用卡账单按周期和币种计算，手选还款冲减且保留排除明细',()=>{
+  const records=[
+    ['本期消费','expense','农行信用卡','CNY','12.037','2026-11-12'],
+    ['超出周期','expense','农行信用卡','CNY','100','2026-12-12'],
+    ['不计入消费','expense','农行信用卡','CNY','400','2026-12-11',0],
+    ['农业银行信用卡还款','expense','工行卡','CNY','20','2026-12-11',1],
+    ['还农行信用卡','expense','工行卡','CNY','30','2026-12-11'],
+    ['美元订阅','expense','农行信用卡','USD','21.79','2026-12-11'],
+    ['美元退款','income','农行信用卡','USD','1.01','2026-12-11'],
+  ].map(([name,type,party,currency,amount,date,include_in_card_statement])=>
+    ({data:{name,type,party,currency,amount,date,include_in_card_statement}}));
+  const cards=creditCardEntries(records);
+  assert.deepEqual([...cards.keys()],['农行信用卡']);
+  const period=creditCardPeriod('2026-12',12);
+  assert.deepEqual(period,{start:'2026-11-12',end:'2026-12-12',last:'2026-12-11'});
+  const sums=creditCardAmounts(cards.get('农行信用卡'),period), cny=sums.get('CNY'), usd=sums.get('USD');
+  assert.equal(decimal(cny.expense-cny.income),'-7.963');
+  assert.equal(decimal(usd.expense-usd.income),'20.78');
+  assert.deepEqual(cny.rows.expense.map(entry=>entry.included),[true,false]);
+  assert.deepEqual(cny.rows.income.map(entry=>entry.included),[true,false]);
+  assert.deepEqual(creditCardPeriod('2027-01',12),{start:'2026-12-12',end:'2027-01-12',last:'2027-01-11'});
+  assert.equal(creditCardPeriod('2028-02',31).end,'2028-02-29');
 });

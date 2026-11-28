@@ -323,18 +323,79 @@ export function amount(value) {
   return BigInt(match[1]) * unit + BigInt((match[2] || '').padEnd(18,'0'));
 }
 export function decimal(value) {
+  if (value<0n) return '-'+decimal(-value);
   const cents = (value % unit).toString().padStart(18,'0').replace(/0+$/,'').padEnd(2,'0');
   return (value / unit).toString() + '.' + cents;
 }
 export const currency = row => /^[A-Z]{3}$/.test(row.data.currency) ? row.data.currency : 'CNY';
 export const money = (value,code='CNY') => decimal(value) + (code==='CNY'?' 元':' '+code);
 export const include = (row, field) => row.data[field] === undefined || Number(row.data[field]) !== 0;
+export const cardStatementField = 'include_in_card_statement';
+const creditCard = /信用卡|贷记卡/;
+const repaymentAfter = /^([^，,：:]+?(?:信用卡|贷记卡))\s*(?:人民币|美元)?\s*还款(?:$|[\s（(，,：:])/;
+const repaymentBefore = /^还(?:款(?:给|至|到)?)?\s*([^，,：:]+?(?:信用卡|贷记卡))(?:$|[\s（(，,：:])/;
+const cardAliases = { 工商银行:'工行',工行银行:'工行',工商:'工行',建设银行:'建行',建设:'建行',农业银行:'农行',农业:'农行',招商银行:'招行',招商:'招行' };
+const cardName = name => name.replace(/^(工商银行|工行银行|工商|建设银行|建设|农业银行|农业|招商银行|招商)(?=信用卡|贷记卡)/,bank=>cardAliases[bank]);
+
+export function cardMovement(data) {
+  const {type}=data, party=String(data.party??'').trim(), channel=String(data.channel??'').trim();
+  const name=String(data.name??'').trim();
+  const repayment=(repaymentAfter.exec(name)??repaymentBefore.exec(name))?.[1];
+  const inferred=Boolean(repayment)&&(type==='expense'||type==='transfer');
+  const card=inferred?repayment:creditCard.test(party)?party:
+    (!party||party==='未注明')&&creditCard.test(channel)?channel:null;
+  if (!card||(!inferred&&type!=='expense'&&type!=='income')) return null;
+  const flag=String(data[cardStatementField]??'');
+  return {card,type:inferred?'income':type,included:flag==='0'?false:flag==='1'?true:!inferred};
+}
+
+export function creditCardEntries(rows) {
+  const cards=new Map(), aliases=new Map();
+  for (const row of rows) for (const field of ['party','channel']) {
+    const name=String(row.data[field]??'').trim();
+    if (!creditCard.test(name)||cards.has(name)) continue;
+    cards.set(name,[]);
+    if (!aliases.has(cardName(name))) aliases.set(cardName(name),name);
+  }
+  for (const row of rows) {
+    const entry=cardMovement(row.data);
+    if (!entry) continue;
+    const name=cards.has(entry.card)?entry.card:aliases.get(cardName(entry.card))??cardName(entry.card);
+    if (!cards.has(name)) cards.set(name,[]);
+    cards.get(name).push({...entry,row});
+  }
+  return cards;
+}
+
+export function creditCardPeriod(month, day) {
+  const [year,number]=month.split('-').map(Number);
+  const boundary=offset=>new Date(year,number-1+offset,
+    Math.min(day,new Date(year,number+offset,0).getDate()));
+  const end=boundary(0);
+  return {start:dateKey(boundary(-1)),end:dateKey(end),last:dateKey(addDays(end,-1))};
+}
+
+export function creditCardAmounts(entries, {start,end}) {
+  const bucket=()=>({expense:0n,income:0n,rows:{expense:[],income:[]}});
+  const result=new Map([['CNY',bucket()],['USD',bucket()]]);
+  for (const entry of entries) {
+    const date=String(entry.row.data.date??'');
+    if (date<start||date>=end) continue;
+    const code=currency(entry.row);
+    if (!result.has(code)) result.set(code,bucket());
+    const group=result.get(code);
+    group.rows[entry.type].push(entry);
+    if (entry.included) group[entry.type]+=amount(entry.row.data.amount);
+  }
+  return result;
+}
 
 export function billSnapshot(state, row) {
   const { name,date,type,amount:total,channel,party,remark,location,latitude,longitude }=row.data;
   return { name,date,type,amount:total,channel,party,remark:remark||'',location:location||'',latitude:latitude||'',longitude:longitude||'',
     currency:currency(row), include_in_totals:include(row,'include_in_totals')?1:0,
     include_in_party_stats:include(row,'include_in_party_stats')?1:0,
+    [cardStatementField]:row.data[cardStatementField]??'',
     attachments:filesOf(state,row).map(file=>file.uid).sort() };
 }
 

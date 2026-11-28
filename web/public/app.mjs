@@ -5,7 +5,7 @@ import { Workspace, addFiles, digest, request, stageFiles } from './api.mjs';
 import { T, addDays, dateKey, clock, whenText, billTypes, priorities, repeatNames, reminders,
   get, list, id, put, remove, noteEntries, noteTitle, noteParent, noteFolders, customNotebook, documentSection, saveNoteFolder,
   filesOf, saveTask, taskSnapshot,
-  toggleTask, restoreTaskChecks, saveBill, billSnapshot, versions, captureVersion } from './domain.mjs';
+  toggleTask, restoreTaskChecks, saveBill, billSnapshot, versions, captureVersion, cardMovement, cardStatementField } from './domain.mjs';
 
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog'), mediaDialog=document.querySelector('#media-dialog');
 const today=()=>dateKey(new Date());
@@ -15,6 +15,7 @@ const defaultFilter=page=>page==='tasks'?'open':'all';
 const ctx={
   account:null, state:null, page:initialPage, team:0, selected:null, query:'',
   calendarDate:new Date(), calendarView:'month', day:null, filter:defaultFilter(initialPage), month:today().slice(0,7), billFilter:null, archive:false,
+  statements:false, statementMonth:today().slice(0,7), statementFilter:null, statementDay,
   noteSection:'quick', noteDraft:'', recording:false, canDictate:!!SpeechRecognition,
   noteFolder:'', folderDraft:null, noteEdit:null, collapsedNoteFolders:new Set(),
   ai:{ conversations:[], turns:[], thread:'', draft:'', file:null },
@@ -31,6 +32,18 @@ let modalURL, mediaJob=0;
 function pageFromHash() {
   const value=location.hash.slice(1);
   return Object.hasOwn(pages,value)?value:'tasks';
+}
+
+function statementDayKey(account,card) {
+  return `gxtodo-card-day:${JSON.stringify([account.server,account.id,card])}`;
+}
+
+function statementDay(card) {
+  try {
+    const day=Number(localStorage.getItem(statementDayKey(ctx.account,card)));
+    if (Number.isInteger(day)&&day>=1&&day<=31) return day;
+  } catch { /* The browser may disable persistent storage. */ }
+  return null;
 }
 function notify(message) {
   const toast=document.querySelector('#toast');
@@ -175,6 +188,7 @@ async function forgetAccount() {
   if (mediaDialog.open) mediaDialog.close();
   if (dialog.open) dialog.close();
   Object.assign(ctx,{ account:null, state:null, selected:null, query:'', noteDraft:'', noteFolder:'', folderDraft:null, noteEdit:null, recording:false,
+    statements:false,statementMonth:today().slice(0,7),statementFilter:null,
     ai:{ conversations:[], turns:[], thread:'', draft:'', file:null } });
   await startLogin();
 }
@@ -212,6 +226,17 @@ const textarea=(name,value='',rows=3,extra='')=>`<textarea name="${name}" rows="
 const select=(name,values,selected)=>`<select name="${name}">${options(values,selected)}</select>`;
 const check=(name,label,value)=>`<label class="field-check"><input type="checkbox" name="${name}" ${value?'checked':''}>${label}</label>`;
 const splitLines=value=>String(value||'').split('\n').map(line=>line.trim()).filter(Boolean);
+
+function refreshCardOption(form) {
+  const checkbox=form.elements.namedItem(cardStatementField);
+  if (!checkbox) return;
+  const values=Object.fromEntries(['type','name','channel','party'].map(key=>[key,form.elements.namedItem(key).value]));
+  values[cardStatementField]=checkbox.dataset.choice;
+  const entry=cardMovement(values);
+  checkbox.closest('.statement-option').hidden=!entry;
+  checkbox.disabled=!entry;
+  checkbox.checked=entry?.included??false;
+}
 
 function openDialog(title,body,handler=null,submitLabel='保存') {
   editorRecord=null;
@@ -268,12 +293,16 @@ function editor(existing,rank=1) {
       ${field('支出方 / 收入方',input('party',current.party,'list="parties" maxlength="100" required')+datalist('parties',parties))}
       ${check('include_in_totals','计入总支出／总收入',Number(current.include_in_totals))}
       ${check('include_in_party_stats',current.type==='income'?'计入收入统计':'计入支出统计',Number(current.include_in_party_stats))}
+      <div class="statement-option" hidden><label class="field-check"><input type="checkbox" name="${cardStatementField}"
+        data-choice="${h(current[cardStatementField]??'')}">计入信用卡账单</label></div>
       ${field('地点',input('location',current.location,'maxlength="200"'),true)}
       ${field('备注',textarea('remark',current.remark,3,'maxlength="12000"'),true)}
       ${fileFields(attachments)}</div>`;
   }
   openDialog((existing?'编辑':'新建')+title,body,async(form)=>{
     const fields=new FormData(form);
+    const cardOption=form.elements.namedItem(cardStatementField);
+    const cardChoice=cardOption?.dataset.changed&&!cardOption.disabled?Number(fields.has(cardStatementField)):null;
     const files=fields.getAll('files').filter(file=>file instanceof File&&file.size>0);
     const attachmentTable=table===T.task?T.taskFile:T.billFile;
     const staged=await stageFiles(files,attachmentTable);
@@ -293,9 +322,12 @@ function editor(existing,rank=1) {
           },account.personal);
         } else {
           const data=Object.fromEntries([...fields].filter(([key])=>!['detach','files'].includes(key)));
-          saved=saveBill(state,account.id,team,uid,{ ...current, ...data, include_in_totals:fields.has('include_in_totals')?1:0,
+          const patch={ ...current, ...data, include_in_totals:fields.has('include_in_totals')?1:0,
             include_in_party_stats:fields.has('include_in_party_stats')?1:0,
-            ...(data.location===current.location?{}:{latitude:'',longitude:''}) });
+            ...(data.location===current.location?{}:{latitude:'',longitude:''}) };
+          delete patch[cardStatementField];
+          if (cardChoice!==null) patch[cardStatementField]=cardChoice;
+          saved=saveBill(state,account.id,team,uid,patch);
         }
         for (const file of filesOf(state,saved)) if (fields.getAll('detach').includes(file.uid)) {
           put(state,account.id,team,attachmentTable,file.uid,{ detached:1 });
@@ -309,10 +341,11 @@ function editor(existing,rank=1) {
       ctx.billFilter=null;
     }
     if (table===T.task&&!existing&&ctx.page==='tasks'&&ctx.filter==='done') ctx.filter='open';
-    ctx.selected=uid;
+    ctx.selected=ctx.statements&&table===T.bill&&!existing?null:uid;
     render();
     notify('已保存到本机');
   },existing?'保存':'创建');
+  if (table===T.bill) refreshCardOption(dialog.querySelector('#modal-form'));
   editorRecord=existing;
   if (existing) dialogPreviewObserver=observePreviews(dialog,existing);
 }
@@ -871,9 +904,10 @@ async function interact(button) {
       ctx.selected=null;render();revealYearDay();break;
     case 'today':ctx.calendarDate=new Date();ctx.day=today();ctx.selected=null;render();revealYearDay();break;
     case 'current-month':
-      Object.assign(ctx,{archive:false,month:today().slice(0,7),billFilter:null,selected:null});render();break;
+      Object.assign(ctx,{statements:false,archive:false,month:today().slice(0,7),billFilter:null,selected:null});render();break;
     case 'archive':
-      ctx.archive=!ctx.archive;
+      ctx.archive=ctx.statements||!ctx.archive;
+      ctx.statements=false;
       if (!ctx.archive) ctx.month=today().slice(0,7);
       ctx.billFilter=null;ctx.selected=null;render();break;
     case 'month':ctx.month=data.month;ctx.billFilter=null;ctx.selected=null;render();break;
@@ -883,6 +917,33 @@ async function interact(button) {
       ctx.selected=null;render();break;
     }
     case 'bill-unfilter':ctx.billFilter=null;render();break;
+    case 'statements':
+      Object.assign(ctx,{statements:true,statementFilter:null,selected:null});render();break;
+    case 'statement-prev':case 'statement-next': {
+      const [year,month]=ctx.statementMonth.split('-').map(Number);
+      const next=new Date(year,month-1+(act==='statement-next'?1:-1),1);
+      Object.assign(ctx,{statementMonth:dateKey(next).slice(0,7),statementFilter:null,selected:null});render();break;
+    }
+    case 'statement-day': {
+      const card=data.card, account=ctx.account, key=statementDayKey(account,card);
+      openDialog(h(card)+'账单日',field('每月账单日',
+        input('day',statementDay(card)??'','type="number" min="1" max="31" step="1" required autofocus'),true),async form=>{
+        const day=Number(new FormData(form).get('day'));
+        if (!Number.isInteger(day)||day<1||day>31) throw new Error('请输入 1 到 31 日');
+        if (ctx.account!==account) return;
+        try {localStorage.setItem(key,String(day));}
+        catch {throw new Error('浏览器无法保存账单日，请检查网站存储设置');}
+        ctx.selected=null;render();
+      });
+      break;
+    }
+    case 'statement-filter': {
+      const filter={card:data.card,type:data.type,code:data.code};
+      ctx.statementFilter=JSON.stringify(ctx.statementFilter)===JSON.stringify(filter)?null:filter;
+      ctx.selected=null;render();
+      document.getElementById('statement-details')?.scrollIntoView({block:'nearest'});
+      break;
+    }
     case 'note-section':
       Object.assign(ctx,{noteSection:data.section,selected:null,noteDraft:'',noteFolder:'',folderDraft:null,noteEdit:null});
       render();break;
@@ -948,6 +1009,7 @@ document.addEventListener('click',event=>{
 document.addEventListener('input',event=>{
   const control=event.target;
   if (control.id==='search') {ctx.query=control.value;if(!composing)render();}
+  else if (control.closest('#modal-form')&&['name','channel','party','type'].includes(control.name)) refreshCardOption(control.form);
   else if (control.closest('#note-edit-form')&&ctx.noteEdit) {
     if (control.name==='name') ctx.noteEdit.title=control.value;
     else if (control.name==='parent') ctx.noteEdit.parent=control.value;
@@ -963,7 +1025,7 @@ document.addEventListener('compositionend',()=>{composing=false;});
 document.addEventListener('change',event=>{
   const control=event.target;
   if (control.id==='space') {
-    Object.assign(ctx,{team:Number(control.value),selected:null,billFilter:null,noteDraft:'',noteFolder:'',folderDraft:null,noteEdit:null});
+    Object.assign(ctx,{team:Number(control.value),selected:null,billFilter:null,statementFilter:null,noteDraft:'',noteFolder:'',folderDraft:null,noteEdit:null});
     render();
   }
   else if (control.id==='document-images'&&ctx.noteEdit&&control.files?.length) {
@@ -979,9 +1041,14 @@ document.addEventListener('change',event=>{
     ctx.ai.file=file;render();
   } else if (control.name==='channel'&&control.value==='微信') {
     control.form.elements.party.value='微信余额';
+    refreshCardOption(control.form);
   } else if (control.name==='type'&&control.closest('#modal-form')) {
     const field=control.form.elements.include_in_party_stats;
     if (field) field.parentElement.lastChild.textContent=control.value==='income'?'计入收入统计':'计入支出统计';
+    refreshCardOption(control.form);
+  } else if (control.name===cardStatementField) {
+    control.dataset.choice=control.checked?'1':'0';
+    control.dataset.changed='1';
   }
 });
 

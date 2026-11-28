@@ -1,7 +1,7 @@
 import { icon } from './icons.mjs';
 import { T, addDays, dateKey, dayText, clock, utcDate, whenText, amount, money, currency, include, repeatKind,
   priorities, billTypes, list, noteTitle, noteSection, noteEntries, noteFolders, noteParent, customNotebook, isNoteFolder,
-  taskViews, filesOf } from './domain.mjs';
+  taskViews, filesOf, creditCardEntries, creditCardPeriod, creditCardAmounts } from './domain.mjs';
 
 export const h = input => String(input ?? '').replace(/[&<>"']/g, c=>({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 export const pages = { tasks:'任务', timeline:'时间轴', bills:'记账', notes:'便签', ai:'AI 对话', trash:'回收站' };
@@ -254,14 +254,65 @@ function billDetail(ctx,row) {
     </aside>`;
 }
 
+function billTabs(ctx) {
+  return `<div class="segment" aria-label="记账视图"><button data-act="current-month" ${press(!ctx.statements&&!ctx.archive)}>本月</button>
+    <button data-act="archive" ${press(ctx.archive&&!ctx.statements)}>已归档</button>
+    <button data-act="statements" ${press(ctx.statements)}>账单</button></div>`;
+}
+
+function billTable(ctx, entries, showStatus=false) {
+  const rows=entries.map(({row,included,type})=>`<tr class="${row.uid===ctx.selected?'selected':''}">
+    <td>${h(row.data.date)}</td><td><span class="type-tag ${h(type)}">${showStatus?(type==='expense'?'出账':'入账'):h(billTypes[type])}</span></td>
+    <td class="amount ${h(type)}">${h(row.data.amount)} ${currency(row)==='CNY'?'元':currency(row)}</td>
+    <td>${h(row.data.channel)}</td><td>${h(row.data.party)}</td><td><button data-act="select" data-id="${h(row.uid)}" class="text-button">${h(row.data.name)}</button></td>
+    ${showStatus?`<td>${included?'已计入':'未计入'}</td>`:''}</tr>`).join('');
+  return `<div class="table-scroll"><table class="ledger-table"><thead><tr><th>日期</th><th>类型</th><th>金额</th><th>途径</th><th>支出收入方</th><th>事项</th>${showStatus?'<th>计入账单</th>':''}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+function statementPage(ctx) {
+  const cards=creditCardEntries(list(ctx.state,ctx.team,T.bill));
+  let detail='';
+  const selection=ctx.selected?list(ctx.state,ctx.team,T.bill).find(row=>row.uid===ctx.selected):null;
+  const names=[...cards.keys()].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+  const statements=names.map(card=>{
+    const day=ctx.statementDay(card), period=day?creditCardPeriod(ctx.statementMonth,day):null;
+    const label=h(card);
+    const groups=period?creditCardAmounts(cards.get(card),period):new Map();
+    const rows=[...groups].map(([code,group])=>{
+      const values=Object.entries({expense:'出账',income:'入账'}).map(([type,kind])=>{
+        const chosen=ctx.statementFilter?.card===card&&ctx.statementFilter.code===code&&ctx.statementFilter.type===type;
+        const total=money(group[type],code);
+        if (chosen) {
+          const query=ctx.query.toLocaleLowerCase();
+          const entries=group.rows[type].filter(({row})=>!query||`${row.data.name} ${row.data.channel} ${row.data.party}`.toLocaleLowerCase().includes(query))
+            .sort((a,b)=>String(b.row.data.date).localeCompare(String(a.row.data.date))||b.row.edited-a.row.edited);
+          detail=`<section class="content-card ledger-card" id="statement-details"><div class="section-head"><h2>${label} · ${kind}明细</h2><span>${total}</span></div>
+            ${entries.length?billTable(ctx,entries,true):empty('bills',query?'没有匹配的记录':'本期没有明细','')}</section>`;
+        }
+        return `<td><button class="amount-link ${type}" data-act="statement-filter" data-card="${label}" data-type="${type}" data-code="${code}"
+          aria-label="${label} ${code} ${kind} ${total}" ${press(chosen)}>${total}</button></td>`;
+      }).join('');
+      return `<tr><th scope="row">${code==='CNY'?'人民币':code==='USD'?'美元':code}</th>${values}<td class="statement-net">${money(group.expense-group.income,code)}</td></tr>`;
+    }).join('');
+    return `<section class="content-card ledger-card statement-card"><div class="section-head"><h2>${label}</h2>
+      <button type="button" class="text-button" data-act="statement-day" data-card="${label}" aria-label="${label} ${day?'账单日 '+day+' 日':'设置账单日'}">${day?'账单日 '+day+' 日':'设置账单日'}</button></div>
+      ${period?`<p class="statement-period">${period.start} 至 ${period.last}</p><div class="table-scroll"><table class="ledger-table stats-table">
+        <thead><tr><th>币种</th><th>出账</th><th>入账</th><th>净额</th></tr></thead><tbody>${rows}</tbody></table></div>`:''}</section>`;
+  }).join('');
+  const nav=`<div class="statement-month">${tile('上个账单月','statement-prev','left')}<strong>${h(monthFormat(ctx.statementMonth))}账单</strong>${tile('下个账单月','statement-next','right')}</div>`;
+  return pageHeading('记账','',action('新建账单','new','plus','primary'))+
+    `<div class="work-grid ledger-grid ${selection?'has-selection':''}"><div class="work-main">${billTabs(ctx)}${nav}
+      ${statements?`<div class="statement-cards">${statements}</div>`:empty('bills','还没有信用卡记录','')}${detail}
+    </div>${billDetail(ctx,selection)}</div>`;
+}
+
 function billsPage(ctx) {
+  if (ctx.statements) return statementPage(ctx);
   const { all,rows,groups,sums }=billRows(ctx);
   const now=dateKey(new Date()).slice(0,7);
   const months=[...new Set(all.map(row=>String(row.data.date).slice(0,7)).filter(month=>/^\d{4}-\d\d$/.test(month) && month!==now))].sort().reverse();
   const years=[...new Set(months.map(month=>month.slice(0,4)))];
-  const current=ctx.month===now;
   const selection=rows.find(row=>row.uid===ctx.selected);
-  const filters=`<div class="segment"><button data-act="current-month" ${press(current&&!ctx.archive)}>本月</button><button data-act="archive" ${press(ctx.archive)}>已归档</button></div>`;
   const archive=ctx.archive?`<div class="archive-months">${years.length?years.map(year=>
     `<details ${ctx.month.startsWith(year)?'open':''}><summary>${year} 年</summary><div>${months.filter(month=>month.startsWith(year))
       .map(month=>`<button data-act="month" data-month="${month}" ${press(month===ctx.month)}>${Number(month.slice(5))}月</button>`).join('')}</div></details>`).join(''):
@@ -274,18 +325,14 @@ function billsPage(ctx) {
     return `<td><button class="amount-link ${type}" data-act="bill-filter" data-type="${type}" data-code="${group.code}" data-party="${h(group.party)}"
       ${press(selected)}>${money(group[type],group.code)}</button></td>`;
   }).join('')}</tr>`).join('');
-  const detailRows=rows.map(row=>`<tr class="${row.uid===ctx.selected?'selected':''}">
-      <td>${h(row.data.date)}</td><td><span class="type-tag ${h(row.data.type)}">${h(billTypes[row.data.type])}</span></td>
-      <td class="amount ${h(row.data.type)}">${h(row.data.amount)} ${currency(row)==='CNY'?'元':currency(row)}</td>
-      <td>${h(row.data.channel)}</td><td>${h(row.data.party)}</td><td><button data-act="select" data-id="${h(row.uid)}" class="text-button">${h(row.data.name)}</button></td></tr>`).join('');
   return pageHeading('记账',h(monthFormat(ctx.month)),action('新建账单','new','plus','primary'))+
     `<div class="work-grid ledger-grid ${selection?'has-selection':''}"><div class="work-main">
-      ${filters}${archive}${totals}
+      ${billTabs(ctx)}${archive}${totals}
       ${statRows?`<section class="content-card ledger-card"><div class="section-head"><h2>收支统计</h2></div>
         <div class="table-scroll"><table class="ledger-table stats-table"><thead><tr><th>支出收入方</th><th>支出汇总</th><th>收入汇总</th></tr></thead><tbody>${statRows}</tbody></table></div></section>`:''}
       <section class="content-card ledger-card"><div class="section-head"><h2>账单明细</h2>
         ${ctx.billFilter?action(h(ctx.billFilter.party)+' · '+billTypes[ctx.billFilter.type],'bill-unfilter','close','filter-chip'):''}</div>
-      ${detailRows?`<div class="table-scroll"><table class="ledger-table"><thead><tr><th>日期</th><th>类型</th><th>金额</th><th>途径</th><th>支出收入方</th><th>事项</th></tr></thead><tbody>${detailRows}</tbody></table></div>`:
+      ${rows.length?billTable(ctx,rows.map(row=>({row,type:row.data.type}))):
         empty('bills',ctx.query||ctx.billFilter?'没有匹配的账单':'本月还没有账单','')}</section></div>${billDetail(ctx,selection)}</div>`;
 }
 

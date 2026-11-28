@@ -224,6 +224,15 @@ kbd { border:1px solid #e3e3ef; border-radius:5px; padding:1px 4px; font:11px/1.
 .archive-months details > div { display:flex; flex-wrap:wrap; gap:6px; padding-top:7px; }
 .archive-months button { border:0; color:var(--muted); background:#f4f4fa; padding:5px 8px; border-radius:5px; }
 .archive-months button[aria-pressed="true"] { background:var(--violet-soft); color:var(--primary-dark); }
+.statement-month { display:flex; align-items:center; gap:12px; color:var(--ink); }
+.statement-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr)); gap:12px; }
+.statement-card .section-head { padding-bottom:5px; }
+.statement-period { margin:0; padding:0 14px 10px; color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
+.statement-card .ledger-table { min-width:0; }
+.statement-card .ledger-table :is(th,td) { padding-inline:8px; }
+.statement-card .amount-link { white-space:nowrap; }
+.statement-net { font-weight:700; font-variant-numeric:tabular-nums; }
+#statement-details { scroll-margin-top:70px; }
 .bill-totals { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; }
 .metric { display:flex; align-items:center; min-width:0; gap:11px; padding:14px; border:1px solid var(--line);
   background:var(--paper); border-radius:13px; }

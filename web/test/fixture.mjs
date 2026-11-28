@@ -77,7 +77,12 @@ export function fixture({ autoApprove=false }={}) {
       if (path==='/sync/do') {
         const accepted=[];
         for (const row of value._data) {
-          const data=row.mode===3?{...records.get(row.data.uid)?.data,...row.data}:row.data;
+          const previous=records.get(row.data.uid)?.data;
+          const data={...previous,...row.data};
+          if (row.table===T.bill&&Number(value.card_statement_options)!==1) {
+            delete data.include_in_card_statement;
+            if (previous?.include_in_card_statement!==undefined) data.include_in_card_statement=previous.include_in_card_statement;
+          }
           const update={table_id:row.table,edit_mode:row.mode===4?2:row.mode,sync_entropy:++revision,data};
           records.set(data.uid,update);
           accepted.push({uid:data.uid,status:0,entropy:revision});

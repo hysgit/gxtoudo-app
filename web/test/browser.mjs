@@ -200,6 +200,36 @@ try {
   await submit('#modal-form');
   await expectPage(content('.inspector','12.037'),'精确金额保存');
 
+  const billDate=await evaluate('new Date().getFullYear()+"-"+String(new Date().getMonth()+1).padStart(2,"0")+"-01"');
+  for (const [uid,name,type,amount,party,currency] of [
+    ['51-card-charge','测试信用卡消费','expense','12.037','工行信用卡','CNY'],
+    ['51-card-usd','测试美元消费','expense','21.79','工行信用卡','USD'],
+    ['51-card-payment','工行信用卡还款','expense','4','工行卡','CNY'],
+  ]) backend.seed(T.bill,uid,{name,type,date:billDate,amount,channel:'支付宝',party,currency});
+  await choose('[data-act=sync]');
+  await choose('[data-act=statements]');
+  await expectPage(content('.statement-card','设置账单日'),'自动发现信用卡');
+  await choose('[data-act=statement-day]');
+  await set('#modal-form [name=day]','12');
+  await submit('#modal-form');
+  await expectPage(content('.statement-card','12.037 元'),'人民币出账');
+  await expectPage(content('.statement-card','21.79 USD'),'美元出账');
+  await choose('[data-act=statement-filter][data-code=CNY][data-type=income]');
+  await expectPage(content('#statement-details','未计入'),'历史还款默认排除');
+  await choose('#statement-details [data-id="51-card-payment"]');
+  await choose('.inspector [data-act=edit]');
+  await choose('#modal-form [name=include_in_card_statement]');
+  await submit('#modal-form');
+  await expectPage(content('.statement-card','8.037 元'),'计入后冲减本期账单');
+  await expectPage(content('#statement-details','已计入'),'逐笔明细保留计入状态');
+  await choose('.inspector [data-act=clear-selection]');
+  await screenshot('credit-card-statement');
+  await choose('[data-act=statement-next]');
+  await expectPage('!document.querySelector(".statement-card").textContent.includes("12.037 元")','切换账单月份');
+  await choose('[data-act=statement-prev]');
+  await expectPage(content('.statement-card','8.037 元'),'切回已设置账单月份');
+  await choose('[data-act=current-month]');
+
   await goto('notes');
   await choose('[data-act=select][data-id="49-demo-0"]');
   await expectPage(content('#note-messages','咖啡店'),'打开速记');
@@ -296,7 +326,13 @@ try {
   await call('Page.reload',{},sessionId);
   await expectPage(content('#quadrant-1','浏览器新建任务'),'刷新后恢复扫码会话和本机数据');
   await expectPage('document.querySelector("#sync-status").textContent === "已同步"','后台同步完成');
+  await goto('bills');
+  await choose('[data-act=statements]');
+  await expectPage(content('.statement-card','8.037 元'),'刷新后保留账单日与已同步计入选项');
+  assert.equal(await evaluate('document.documentElement.scrollWidth===document.documentElement.clientWidth'),true);
+  await goto('tasks');
   assert.ok([...backend.records.values()].some(row=>row.data.name==='精确金额测试'&&row.data.amount==='12.037'));
+  assert.equal(backend.records.get('51-card-payment').data.include_in_card_statement,1);
   assert.ok([...backend.records.values()].some(row=>row.data.content==='发送立即保存'));
   assert.ok([...backend.records.values()].some(row=>row.data.media_id));
   assert.ok([...backend.records.values()].some(row=>row.data.title==='小路记录'&&row.data.notebook_section.startsWith('diary:doc:')));
@@ -348,7 +384,7 @@ try {
   await choose('[data-act=calendar-next]');
   await expectPage(`!!document.querySelector('.mini-day[data-date="2029-03-01"]') && !document.querySelector('.mini-day.has-tasks')`,'切换年份后清除旧年份标记');
   assert.deepEqual(errors,[]);
-  console.log('Chromium 通过便签 Markdown、草稿保留、目录折叠、两列年历、四象限和原有业务验收。');
+  console.log('Chromium 通过信用卡账单、同步、便签 Markdown、两列年历、四象限和原有业务验收。');
 } finally {
   browser.kill();
   gateway.close();
