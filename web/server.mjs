@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 const publicFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/favicon.ico', ['favicon.ico', 'image/vnd.microsoft.icon']],
+  ['/favicon-560c790a.png', ['favicon-560c790a.png', 'image/png']],
   ['/app.css', ['app.css', 'text/css; charset=utf-8']],
   ...['app', 'api', 'domain', 'store', 'view', 'qrcodegen', 'icons'].map(name =>
     ['/' + name + '.mjs', [name + '.mjs', 'text/javascript; charset=utf-8']]),
@@ -126,11 +127,11 @@ export function createWebServer({ upstream = 'https://tudosrv.woslx.com', origin
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-    if (req.method === 'GET' && publicFiles.has(path)) {
+    if ((req.method === 'GET' || req.method === 'HEAD') && publicFiles.has(path)) {
       const [file, contentType] = publicFiles.get(path);
       const body = await readFile(new URL('./public/' + file, import.meta.url));
-      res.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-cache' });
-      res.end(body);
+      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': body.length, 'Cache-Control': 'no-cache' });
+      res.end(req.method === 'HEAD' ? undefined : body);
       return;
     }
     if (req.method === 'GET' && path === '/health') { json({ status: 'ok' }); return; }

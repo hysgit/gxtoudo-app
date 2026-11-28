@@ -15,6 +15,12 @@ const backend=fixture();
 const upstream=await listen(backend.server);
 const gateway=createWebServer({upstream});
 const origin=await listen(gateway);
+const iconResponses=new Map();
+gateway.on('request',(req,res)=>{
+  if (req.method==='GET'&&req.url.startsWith('/favicon-')&&req.url.endsWith('.png')) {
+    res.once('finish',()=>iconResponses.set(req.url,res.statusCode));
+  }
+});
 const browser=spawn(chromium,['--headless=new','--remote-debugging-pipe','--no-first-run','--no-default-browser-check',
   '--disable-background-networking','--disable-extensions','--disable-gpu','--user-data-dir='+profile,'about:blank'],{
   stdio:['ignore','ignore','pipe','pipe','pipe'],windowsHide:true,
@@ -88,6 +94,14 @@ try {
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:930,deviceScaleFactor:1,mobile:false},sessionId);
   await call('Page.navigate',{url:origin},sessionId);
   await expectPage('document.querySelector("canvas")?.width > 150','登录二维码');
+  const iconPath=await evaluate('document.querySelector(\'link[rel="icon"]\').getAttribute("href")');
+  assert.match(iconPath,/^\/favicon-[a-f\d]{8}\.png$/);
+  for (let i=0;i<50&&!iconResponses.has(iconPath);i++) await delay(100);
+  assert.equal(iconResponses.get(iconPath),200,'Chromium 自动请求标签图标');
+  assert.deepEqual(await evaluate(`(async()=>{
+    const image=new Image();image.src=${JSON.stringify(iconPath)};await image.decode();
+    return [image.naturalWidth,image.naturalHeight];
+  })()`),[32,32]);
   await screenshot('login');
   backend.approve();
   await expectPage(content('#quadrant-2','整理本周的工作计划'),'任务同步进重要象限');
