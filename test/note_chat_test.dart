@@ -8,6 +8,7 @@ import 'package:gxtodo/appearance.dart';
 import 'package:gxtodo/controller.dart';
 import 'package:gxtodo/domain.dart';
 import 'package:gxtodo/home.dart';
+import 'package:gxtodo/image_gallery.dart';
 import 'package:gxtodo/media_files.dart';
 import 'package:gxtodo/note_bubble.dart';
 import 'package:gxtodo/note_editor.dart';
@@ -405,6 +406,86 @@ void main() {
     );
   });
 
+  testWidgets('同一便签的图片全屏上下翻页，长按保存原始字节', (tester) async {
+    final original = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jfusAAAAASUVORK5CYII=',
+    );
+    late Directory folder;
+    late File source;
+    await tester.runAsync(() async {
+      folder = await Directory.systemTemp.createTemp('todo-image-gallery-');
+      source = File('${folder.path}/image.png');
+      await source.writeAsBytes(original);
+    });
+    addTearDown(() => tester.runAsync(() => folder.delete(recursive: true)));
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const gal = MethodChannel('gal');
+    Uint8List? saved;
+    messenger.setMockMethodCallHandler(gal, (call) async {
+      if (call.method == 'requestPermission') return true;
+      if (call.method == 'putImageBytes') {
+        saved = call.arguments['bytes'] as Uint8List;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(gal, null));
+    final entries = [
+      {'uid': 'one', 'kind': 'image'},
+      {'uid': 'text', 'kind': 'text'},
+      {'uid': 'two', 'kind': 'image'},
+      {'uid': 'three', 'kind': 'image'},
+    ];
+    final files = _GalleryFiles(source);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => openImageGallery(
+                context,
+                entries,
+                entries[2],
+                files: files,
+                scope: 'guest',
+                metadata: (entry) => entry,
+                sync: () async {},
+              ),
+              child: const Text('打开图片'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开图片'));
+    await tester.pumpAndSettle();
+    final gallery = find.byType(ImageGallery);
+    expect(
+      find.descendant(of: gallery, matching: find.byType(AppBar)),
+      findsNothing,
+    );
+    expect(find.text('2 / 3'), findsOneWidget);
+    await tester.fling(find.byType(PageView), const Offset(0, -260), 1200);
+    await tester.pumpAndSettle();
+    expect(find.text('3 / 3'), findsOneWidget);
+    await tester.fling(find.byType(PageView), const Offset(0, 260), 1200);
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 3'), findsOneWidget);
+    await tester.longPress(find.byType(InteractiveViewer).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存原图到相册'));
+    await tester.pumpAndSettle();
+    for (var i = 0; saved == null && i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(saved, original);
+    await tester.tap(find.byTooltip('关闭图片'));
+    await tester.pumpAndSettle();
+    expect(gallery, findsNothing);
+  });
+
   for (final size in [const Size(375, 812), const Size(812, 375)]) {
     testWidgets('聊天图片不显示文件名或路径，适应 $size 和大字体', (tester) async {
       late Directory folder;
@@ -478,4 +559,12 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+}
+
+class _GalleryFiles extends MediaFiles {
+  _GalleryFiles(this.source);
+  final File source;
+
+  @override
+  Future<File?> find(String id, Fields media, String scope) async => source;
 }

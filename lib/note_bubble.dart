@@ -7,6 +7,7 @@ import 'package:open_filex/open_filex.dart';
 
 import 'appearance.dart';
 import 'domain.dart';
+import 'image_gallery.dart';
 import 'media_files.dart';
 import 'notes.dart';
 
@@ -19,6 +20,8 @@ class NoteBubble extends StatefulWidget {
     required this.scope,
     required this.onLongPress,
     required this.onRetry,
+    required this.onOpenImage,
+    this.onDeleteImage,
     this.enabled = true,
     this.inDocument = false,
   });
@@ -26,6 +29,8 @@ class NoteBubble extends StatefulWidget {
   final MediaFiles files;
   final String scope;
   final VoidCallback onLongPress, onRetry;
+  final VoidCallback onOpenImage;
+  final VoidCallback? onDeleteImage;
   final bool enabled;
   final bool inDocument;
   @override
@@ -152,29 +157,14 @@ class _NoteBubbleState extends State<NoteBubble> {
         }
         if (widget.entry['kind'] == 'image') {
           return InkWell(
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => Scaffold(
-                  backgroundColor: Colors.black,
-                  appBar: AppBar(title: const Text('图片')),
-                  body: Center(
-                    child: InteractiveViewer(
-                      minScale: 0.5,
-                      maxScale: 8,
-                      child: Image.file(
-                        file,
-                        cacheWidth: 2048,
-                        errorBuilder: (_, _, _) => const Text(
-                          '系统暂不支持预览此原图格式',
-                          style: TextStyle(color: Colors.white),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            onTap: widget.onOpenImage,
+            onLongPress: widget.enabled
+                ? () => showImageActions(
+                    context,
+                    file,
+                    onDelete: widget.onDeleteImage,
+                  )
+                : null,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(10),
               child: Image.file(

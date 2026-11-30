@@ -14,6 +14,7 @@ import 'appearance.dart';
 import 'controller.dart';
 import 'dictation.dart';
 import 'domain.dart';
+import 'image_gallery.dart';
 import 'media_files.dart';
 import 'note_bubble.dart';
 import 'notes.dart';
@@ -559,12 +560,16 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
         input.text = text(entry['content']);
       });
     } else if (choice == 'delete') {
-      setState(() {
-        removed.add(text(entry['uid']));
-        dirty = true;
-      });
-      await persist();
+      await deleteEntry(entry);
     }
+  }
+
+  Future<void> deleteEntry(Fields entry) async {
+    setState(() {
+      removed.add(text(entry['uid']));
+      dirty = true;
+    });
+    await persist();
   }
 
   Future<void> leave() async {
@@ -624,19 +629,35 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
     }
   }
 
-  Widget entryPreview(Fields entry) {
+  Fields entryMetadata(Fields entry) {
     final clientId = text(entry['client_media_id']);
     final local =
         localMedia[clientId] ?? widget.controller.data.media[clientId];
+    return {...entry, ...?local};
+  }
+
+  Widget entryPreview(Fields entry) {
     return NoteBubble(
       key: ValueKey(entry['uid']),
       entry: entry,
-      media: {...entry, ...?local},
+      media: entryMetadata(entry),
       files: files,
       scope: scope,
       inDocument: isNotebook,
       enabled: !busy && !recording && !listening,
       onLongPress: () => messageMenu(entry),
+      onDeleteImage: () => unawaited(deleteEntry(entry)),
+      onOpenImage: () => openImageGallery(
+        context,
+        messages(),
+        entry,
+        files: files,
+        scope: scope,
+        metadata: entryMetadata,
+        sync: () async {
+          await widget.controller.sync();
+        },
+      ),
       onRetry: () {
         unawaited(
           widget.controller.sync().catchError((Object error) {

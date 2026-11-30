@@ -11,6 +11,7 @@ import 'api.dart';
 import 'appearance.dart';
 import 'controller.dart';
 import 'domain.dart';
+import 'image_gallery.dart';
 import 'media_files.dart';
 import 'note_bubble.dart';
 import 'record_versions.dart';
@@ -211,6 +212,11 @@ class _RecordAttachmentsState extends State<RecordAttachments>
             if (!draft.removed.contains(row.uid)) {...row.data, 'uid': row.uid},
           ...draft.additions,
         ];
+        Fields metadata(Fields entry) => {
+          ...entry,
+          ...?draft.media[text(entry['client_media_id'])],
+          ...?widget.controller.data.media[text(entry['client_media_id'])],
+        };
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -269,15 +275,22 @@ class _RecordAttachmentsState extends State<RecordAttachments>
                   NoteBubble(
                     key: ValueKey(entry['uid']),
                     entry: entry,
-                    media: {
-                      ...entry,
-                      ...?draft.media[text(entry['client_media_id'])],
-                      ...?data.media[text(entry['client_media_id'])],
-                    },
+                    media: metadata(entry),
                     files: files,
                     scope: scope,
                     enabled: !blocked,
                     onLongPress: () {},
+                    onOpenImage: () => openImageGallery(
+                      context,
+                      entries,
+                      entry,
+                      files: files,
+                      scope: scope,
+                      metadata: metadata,
+                      sync: () async {
+                        await widget.controller.sync();
+                      },
+                    ),
                     onRetry: () => unawaited(
                       widget.controller.sync().catchError((Object _) => 0),
                     ),
