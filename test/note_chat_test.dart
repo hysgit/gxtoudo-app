@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter/services.dart';
 import 'package:gxtodo/appearance.dart';
 import 'package:gxtodo/controller.dart';
@@ -274,7 +275,7 @@ void main() {
           {
             'uid': '50-first',
             'kind': 'text',
-            'content': '第一段原文',
+            'content': '## 第一段原文\n\n**重点**',
             'entry_at': 1000,
           },
           {
@@ -300,13 +301,27 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.byType(MarkdownBody), findsNWidgets(2));
+    expect(find.text('第一段原文', findRichText: true), findsOneWidget);
+    expect(find.text('重点', findRichText: true), findsOneWidget);
+    await tester.tap(find.text('编辑'));
+    await tester.pumpAndSettle();
     expect(find.byTooltip('插入图片'), findsOneWidget);
     expect(find.text('发送'), findsNothing);
     expect(find.byType(NoteBubble), findsNothing);
     final first = find.byKey(const ValueKey('50-first'));
-    expect(tester.widget<TextField>(first).controller!.text, '第一段原文');
-    await tester.enterText(first, '修改后的第一段');
+    expect(
+      tester.widget<TextField>(first).controller!.text,
+      '## 第一段原文\n\n**重点**',
+    );
+    await tester.enterText(first, '# 修改后的第一段');
     await tester.pump();
+    await tester.tap(find.text('预览'));
+    await tester.pumpAndSettle();
+    expect(find.text('修改后的第一段', findRichText: true), findsOneWidget);
+    await tester.tap(find.text('编辑'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(first).controller!.text, '# 修改后的第一段');
     final dynamic editor = tester.state(find.byType(NoteEditor));
     var completed = false;
     final addition =
@@ -325,7 +340,7 @@ void main() {
     final saved = await store.read(Identity.guest.scope);
     final entries = noteMessages(saved, saved.get(-1, Tables.note, '49-doc')!);
     expect(entries.map((row) => row.data['kind']), ['text', 'image', 'text']);
-    expect(entries.first.data['content'], '修改后的第一段');
+    expect(entries.first.data['content'], '# 修改后的第一段');
     expect(entries.last.data['content'], '第二段原文');
     expect(saved.media, hasLength(1));
     expect(

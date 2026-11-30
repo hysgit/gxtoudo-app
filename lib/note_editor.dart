@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -50,6 +51,7 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
       ? widget.section
       : noteSection(widget.note!);
   bool get isNotebook => section != NoteSection.quick;
+  late bool notebookPreview = widget.note != null;
   String get recordLabel => isNotebook ? '记事本' : '便签';
   late bool hasSaved = widget.note != null;
   final overrides = <String, Fields>{};
@@ -680,6 +682,18 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
     ),
   );
 
+  void toggleNotebookPreview() {
+    FocusScope.of(context).unfocus();
+    if (notebookPreview) {
+      for (final entry in messages()) {
+        final input = notebookInputs[text(entry['uid'])];
+        final content = text(entry['content']);
+        if (input != null && input.text != content) input.text = content;
+      }
+    }
+    setState(() => notebookPreview = !notebookPreview);
+  }
+
   Widget notebookPage() => ListenableBuilder(
     listenable: widget.controller,
     builder: (context, _) {
@@ -692,28 +706,50 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
         focusedBorder: InputBorder.none,
         counterText: '',
       );
-      final entries = notebookEntries();
+      final entries = notebookPreview ? messages() : notebookEntries();
       return PageContent(
         padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
         children: [
-          TextFormField(
-            controller: title,
-            enabled: !busy,
-            maxLength: 100,
-            maxLines: null,
-            style: const TextStyle(
-              color: ink,
-              fontSize: 34,
-              fontWeight: FontWeight.w700,
-              height: 1.2,
+          if (notebookPreview)
+            ValueListenableBuilder(
+              valueListenable: title,
+              builder: (context, value, _) => Text(
+                value.text.trim().isEmpty ? '新记事本' : value.text.trim(),
+                style: Theme.of(context).textTheme.headlineMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
+            )
+          else
+            TextFormField(
+              controller: title,
+              enabled: !busy,
+              maxLength: 100,
+              maxLines: null,
+              style: const TextStyle(
+                color: ink,
+                fontSize: 34,
+                fontWeight: FontWeight.w700,
+                height: 1.2,
+              ),
+              decoration: plain.copyWith(hintText: '笔记题目'),
+              onTap: () => notebookAnchor = null,
             ),
-            decoration: plain.copyWith(hintText: '笔记题目'),
-            onTap: () => notebookAnchor = null,
-          ),
           const SizedBox(height: 10),
           if (recording || listening) recordingStatus(),
           for (final entry in entries)
-            if (entry['kind'] == 'text')
+            if (entry['kind'] != 'text')
+              entryPreview(entry)
+            else if (notebookPreview)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: MarkdownBody(
+                  data: text(entry['content']),
+                  selectable: true,
+                  softLineBreak: true,
+                  imageBuilder: (_, _, alt) => Text(alt ?? '图片'),
+                ),
+              )
+            else
               TextField(
                 key: ValueKey(text(entry['uid'])),
                 controller: notebookInput(entry),
@@ -725,9 +761,7 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
                 decoration: plain.copyWith(hintText: '内容'),
                 onTap: () => notebookAnchor = text(entry['uid']),
                 onChanged: (value) => changeNotebookText(entry, value),
-              )
-            else
-              entryPreview(entry),
+              ),
         ],
       );
     },
@@ -751,7 +785,14 @@ class _NoteEditorState extends State<NoteEditor> with WidgetsBindingObserver {
                     : '新建$recordLabel',
               ),
         actions: [
-          if (isNotebook) ...mediaActions(),
+          if (isNotebook && !notebookPreview) ...mediaActions(),
+          if (isNotebook)
+            TextButton(
+              onPressed: busy || recording || listening
+                  ? null
+                  : toggleNotebookPreview,
+              child: Text(notebookPreview ? '编辑' : '预览'),
+            ),
           if (hasSaved)
             IconButton(
               tooltip: '删除$recordLabel',
