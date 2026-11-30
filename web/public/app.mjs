@@ -3,7 +3,8 @@ import { icon } from './icons.mjs';
 import { action, attachmentRow, h, pages, shell, signin } from './view.mjs';
 import { Workspace, addFiles, digest, request, stageFiles } from './api.mjs';
 import { T, addDays, dateKey, clock, whenText, billTypes, priorities, repeatNames, reminders,
-  get, list, id, put, remove, noteEntries, noteTitle, noteParent, noteFolders, customNotebook, documentSection, saveNoteFolder,
+  get, list, id, put, remove, noteEntries, noteTitle, noteParent, noteFolders, customNotebook, documentSection,
+  saveNoteFolder, noteFolderTargets, deleteNoteFolder,
   filesOf, saveTask, taskSnapshot,
   toggleTask, restoreTaskChecks, saveBill, billSnapshot, versions, captureVersion, cardMovement, cardStatementField } from './domain.mjs';
 
@@ -480,6 +481,53 @@ async function submitFolder(draft) {
   render();
 }
 
+async function updateFolder(uid,parent,name) {
+  const {account,team,noteSection:section}=ctx;
+  await edit(state=>{
+    const folder=noteFolders(state,team,section).find(folder=>folder.uid===uid);
+    if (!folder) throw new Error('目录已失效');
+    saveNoteFolder(state,account.id,team,section,uid,name??folder.name,parent);
+  });
+  if (ctx.account===account&&ctx.team===team&&ctx.noteSection===section) {
+    ctx.noteFolder=uid;
+    revealNoteFolder(uid);
+    render();
+  }
+}
+
+function manageFolder(uid) {
+  const folders=noteFolders(ctx.state,ctx.team,ctx.noteSection);
+  const folder=folders.find(folder=>folder.uid===uid);
+  if (!folder) return;
+  const targets=[['','根目录'],...noteFolderTargets(folders,uid).map(item=>[item.uid,item.path])];
+  openDialog('管理目录',`<div class="form-grid">
+    ${field('目录名称',input('name',folder.name,'maxlength="100" required autofocus'),true)}
+    ${field('上级目录',select('parent',targets,folder.parent),true)}
+    <button type="button" class="button ghost" data-act="folder-delete" data-id="${h(uid)}">删除目录</button>
+    </div>`,async form=>{
+      const values=new FormData(form);
+      await updateFolder(uid,String(values.get('parent')),String(values.get('name')));
+    });
+}
+
+function confirmFolderDelete(uid) {
+  const {account,team,noteSection:section}=ctx;
+  const folder=noteFolders(ctx.state,team,section).find(item=>item.uid===uid);
+  if (!folder) return;
+  confirmAction('删除目录',`删除「${folder.name}」？其中的文档和子目录会移到上一级。`,'删除',async()=>{
+    let parent;
+    await edit(state=>{parent=deleteNoteFolder(state,account.id,team,section,uid);});
+    if (ctx.account!==account||ctx.team!==team||ctx.noteSection!==section) return;
+    if (ctx.noteFolder===uid) ctx.noteFolder=parent;
+    if (ctx.noteEdit?.parent===uid) ctx.noteEdit.parent=parent;
+    if (ctx.folderDraft?.parent===uid) ctx.folderDraft.parent=parent;
+    ctx.collapsedNoteFolders.delete(uid);
+    revealNoteFolder(parent);
+    render();
+    notify('目录已删除');
+  });
+}
+
 async function sendNote(note,text,files=[]) {
   if (!text.trim() && !files.length) return;
   if (!note) throw new Error('请先打开一条速记');
@@ -948,11 +996,12 @@ async function interact(button) {
       Object.assign(ctx,{noteSection:data.section,selected:null,noteDraft:'',noteFolder:'',folderDraft:null,noteEdit:null});
       render();break;
     case 'note-folder':
-      ctx.noteFolder=data.id;render();break;
-    case 'folder-toggle':
-      if (!ctx.collapsedNoteFolders.delete(data.id)) ctx.collapsedNoteFolders.add(data.id);
+      ctx.noteFolder=data.id;
+      if (button.hasAttribute('aria-expanded')&&!ctx.collapsedNoteFolders.delete(data.id)) ctx.collapsedNoteFolders.add(data.id);
       render();break;
     case 'folder-new':createFolderEditor();break;
+    case 'folder-manage':manageFolder(data.id);break;
+    case 'folder-delete':confirmFolderDelete(data.id);break;
     case 'folder-cancel':ctx.folderDraft=null;render();break;
     case 'note-edit-cancel':
       if (ctx.noteEdit) noteEdits.delete(ctx.noteEdit.key);
@@ -1006,6 +1055,44 @@ document.addEventListener('click',event=>{
   const button=event.target.closest('[data-act]');
   if (button) void interact(button).catch(error=>notify(error.message));
 });
+
+let folderDrag=null, folderDropTarget=null;
+function highlightFolderTarget(target) {
+  folderDropTarget?.classList.remove('drop-target');
+  folderDropTarget=target;
+  target?.classList.add('drop-target');
+}
+function activeFolderDrag() {
+  return folderDrag&&ctx.page==='notes'&&folderDrag.account===ctx.account&&folderDrag.team===ctx.team&&folderDrag.section===ctx.noteSection;
+}
+app.addEventListener('dragstart',event=>{
+  const source=event.target.closest('.folder-line[draggable]');
+  if (!source||!event.dataTransfer) return;
+  folderDrag={uid:source.dataset.id,account:ctx.account,team:ctx.team,section:ctx.noteSection};
+  event.dataTransfer.setData('application/x-gxtodo-folder',source.dataset.id);
+  event.dataTransfer.effectAllowed='move';
+});
+app.addEventListener('dragover',event=>{
+  const target=event.target.closest('.folder-choice');
+  if (!activeFolderDrag()||!target||target.dataset.id===folderDrag.uid) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect='move';
+  if (folderDropTarget!==target) highlightFolderTarget(target);
+});
+app.addEventListener('dragleave',event=>{
+  if (folderDropTarget?.contains(event.target)&&!folderDropTarget.contains(event.relatedTarget)) highlightFolderTarget(null);
+});
+app.addEventListener('drop',event=>{
+  const target=event.target.closest('.folder-choice');
+  if (!activeFolderDrag()||!target) return;
+  event.preventDefault();
+  const uid=folderDrag.uid;
+  highlightFolderTarget(null);
+  folderDrag=null;
+  if (uid!==target.dataset.id) void updateFolder(uid,target.dataset.id).catch(error=>notify(error.message));
+});
+document.addEventListener('dragend',()=>{folderDrag=null;highlightFolderTarget(null);});
+
 document.addEventListener('input',event=>{
   const control=event.target;
   if (control.id==='search') {ctx.query=control.value;if(!composing)render();}

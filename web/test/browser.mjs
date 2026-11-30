@@ -291,6 +291,15 @@ try {
   await expectPage(content('.document-body','日记原地写作'),'日记正文保存');
   await expectPage(`document.querySelector('.document-body img')?.naturalWidth===16`,'日记内联插图显示');
   await expectPage(`document.querySelector('.note-tile.selected strong').textContent==='小路记录'`,'自定义名称不加日期');
+  await expectPage(`(() => {
+    const file=document.querySelector('.document-tile.selected');
+    const folder=file?.closest('.notebook-branch')?.querySelector(':scope > .folder-row .folder-line');
+    if (!folder) return false;
+    const icon=file.querySelector('.note-symbol').getBoundingClientRect();
+    return folder.offsetHeight===file.offsetHeight && getComputedStyle(folder).backgroundColor==='rgba(0, 0, 0, 0)' &&
+      icon.left>folder.querySelectorAll('svg')[1].getBoundingClientRect().left &&
+      Math.abs(file.children[1].getBoundingClientRect().left-icon.right-4)<1;
+  })()`,'文件等高、独立缩进及紧凑图标间距');
   await screenshot('diary');
   await choose('[data-act=note-section][data-section=info]');
   await expectPage(`!document.querySelector('.notes-list').textContent.includes('小路记录')`,'日记目录和信息独立');
@@ -312,18 +321,50 @@ try {
   await screenshot('note-markdown-preview');
   await choose('[data-act=note-editor-mode][data-mode=edit]');
   await expectPage(`document.querySelector('#note-edit-form textarea')?.value===${JSON.stringify(markdownDraft)}`,'预览返回保留 Markdown 草稿');
-  await choose('[data-act=folder-toggle][aria-label="收起生活"]');
+  await choose('[data-act=note-folder][aria-label="收起生活"] span:last-child');
   await expectPage(`!!document.querySelector('[aria-label="展开生活"][aria-expanded=false]') &&
     !document.querySelector('.note-tile.selected') &&
     document.querySelector('#note-edit-form textarea')?.value===${JSON.stringify(markdownDraft)}`,'折叠目录隐藏子项并保留草稿');
   await choose('[data-act=sync]');
   await expectPage(`document.querySelector('#sync-status')?.textContent==='已同步' &&
     !!document.querySelector('[aria-label="展开生活"][aria-expanded=false]')`,'同步刷新保留目录折叠');
-  await choose('[data-act=folder-toggle][aria-label="展开生活"]');
+  await choose('[data-act=note-folder][aria-label="展开生活"] span:last-child');
   await expectPage(`!!document.querySelector('.note-tile.selected')&&!!document.querySelector('[aria-label="收起生活"][aria-expanded=true]')`,'展开目录恢复子项');
   await screenshot('note-inline-edit');
   await submit('#note-edit-form');
   await expectPage(content('.document-body h4','两列日记'),'保存后正文按 Markdown 显示');
+
+  await choose('[aria-label="管理目录 随笔"]');
+  await set('#modal-form [name=name]','旅途笔记');
+  await submit('#modal-form');
+  await expectPage('!!document.querySelector(\'[aria-label="管理目录 旅途笔记"]\')','改名后保留目录和文件');
+  await choose('.folder-toolbar [data-act=note-folder]');
+  await choose('[data-act=folder-new]');
+  await set('#folder-form [name=name]','归档目录');
+  await submit('#folder-form');
+  await expectPage('!!document.querySelector(\'[aria-label="管理目录 归档目录"]\')','新建拖放目标');
+  await evaluate(`(() => {
+    const start=document.querySelector('[aria-label="收起旅途笔记"]');
+    const end=document.querySelector('[aria-label="管理目录 归档目录"]').previousElementSibling;
+    const dataTransfer=new DataTransfer();
+    for (const [element,type] of [[start,'dragstart'],[end,'dragover'],[end,'drop'],[start,'dragend']]) {
+      element.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer}));
+    }
+  })()`);
+  await expectPage(content('.note-head','归档目录 / 旅途笔记'),'拖动目录保留随附文档');
+  await choose('[aria-label="管理目录 旅途笔记"]');
+  await set('#modal-form [name=parent]','');
+  await submit('#modal-form');
+  await expectPage('document.querySelector(".note-head small")?.textContent==="旅途笔记"','从管理面板移动至根目录');
+  await choose('[aria-label="管理目录 归档目录"]');
+  await choose('#modal-form [data-act=folder-delete]');
+  await submit('#modal-form');
+  await expectPage('!document.querySelector(\'[aria-label="管理目录 归档目录"]\')','删除空目录');
+  await choose('[aria-label="管理目录 旅途笔记"]');
+  await choose('#modal-form [data-act=folder-delete]');
+  await submit('#modal-form');
+  await expectPage(`!document.querySelector('[aria-label="管理目录 旅途笔记"]') &&
+    document.querySelector('.notebook-tree > .note-tile.selected')?.textContent.includes('小路记录')`,'删除非空目录后文件保留在上一级');
 
   await goto('ai');
   await set('#ai-send textarea','汇总本月支出');
@@ -349,7 +390,7 @@ try {
   assert.equal(backend.records.get('51-card-payment').data.include_in_card_statement,1);
   assert.ok([...backend.records.values()].some(row=>row.data.content==='发送立即保存'));
   assert.ok([...backend.records.values()].some(row=>row.data.media_id));
-  assert.ok([...backend.records.values()].some(row=>row.data.title==='小路记录'&&row.data.notebook_section.startsWith('diary:doc:')));
+  assert.ok([...backend.records.values()].some(row=>row.data.title==='小路记录'&&row.data.notebook_section==='diary'));
   assert.ok([...backend.records.values()].some(row=>row.data.title==='参考资料'&&row.data.notebook_section==='info'));
   const baseDate=new Date();
   baseDate.setHours(10,0,0,0);

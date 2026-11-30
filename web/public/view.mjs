@@ -344,9 +344,9 @@ export function noteRows(ctx) {
 
 function noteButton(row,ctx,document=false,custom=false) {
   const at=utcDate(row.data.created_at);
-  return `<button class="note-tile ${ctx.selected===row.uid?'selected':''}" data-act="select" data-id="${h(row.uid)}">
-    <span class="note-symbol">${icon('notes',18)}</span><span><strong>${h((document&&!custom&&Number.isFinite(at.getTime())?dateKey(at)+' ':'')+noteTitle(row))}</strong>
-    ${document?'':`<small>${h(whenText(at))}</small>`}</span>${icon('right',16)}</button>`;
+  return `<button class="note-tile ${document?'document-tile':''} ${ctx.selected===row.uid?'selected':''}" data-act="select" data-id="${h(row.uid)}">
+    <span class="note-symbol">${icon('notes',document?16:18)}</span><span><strong>${h((document&&!custom&&Number.isFinite(at.getTime())?dateKey(at)+' ':'')+noteTitle(row))}</strong>
+    ${document?'':`<small>${h(whenText(at))}</small>`}</span>${document?'':icon('right',16)}</button>`;
 }
 
 function folderOptions(folders,selected) {
@@ -362,12 +362,11 @@ function notebookTree(ctx,rows,folders) {
       const open=!ctx.collapsedNoteFolders.has(folder.uid);
       const hasChildren=byParent.has(folder.uid)||byFolder.has(folder.uid);
       const key=h(folder.uid), label=h((open?'收起':'展开')+folder.name);
-      return `<div class="notebook-branch"><div class="folder-line">
-        ${hasChildren?`<button type="button" class="icon-button folder-toggle" data-act="folder-toggle" data-id="${key}"
-          aria-label="${label}" title="${label}" aria-expanded="${open}" aria-controls="folder-children-${key}">${icon(open?'down':'right',14)}</button>`:
-          '<span class="folder-toggle-spacer" aria-hidden="true"></span>'}
-        <button type="button" class="folder-choice" data-act="note-folder" data-id="${key}" ${press(ctx.noteFolder===folder.uid)}>
-          ${icon('folder',16)}<span>${h(folder.name)}</span></button></div>
+      return `<div class="notebook-branch"><div class="folder-row"><button type="button" class="folder-choice folder-line" draggable="true" data-act="note-folder" data-id="${key}" ${press(ctx.noteFolder===folder.uid)}
+        ${hasChildren?`aria-label="${label}" aria-expanded="${open}" aria-controls="folder-children-${key}"`:''}>
+        <span class="folder-chevron" aria-hidden="true">${hasChildren?icon(open?'down':'right',14):''}</span>
+        ${icon('folder',16)}<span>${h(folder.name)}</span></button>
+        <button type="button" class="icon-button folder-menu" data-act="folder-manage" data-id="${key}" aria-label="${h('管理目录 '+folder.name)}" title="管理目录">${icon('more',16)}</button></div>
         ${hasChildren?`<div class="folder-children" id="folder-children-${key}" ${open?'':'hidden'}>${open?branch(folder.uid):''}</div>`:''}
         </div>`;
     }).join('')+

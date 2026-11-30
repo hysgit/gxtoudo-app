@@ -265,18 +265,24 @@ kbd { border:1px solid #e3e3ef; border-radius:5px; padding:1px 4px; font:11px/1.
 .note-tile > span:nth-child(2) { flex:1; min-width:0; }
 .note-tile strong,.ai-thread span { display:block; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; font-size:13px; }
 .note-tile small,.note-head small { font-size:11px; color:var(--muted); }
-.note-year,.note-month { padding:5px 6px; }
-.note-year summary,.note-month summary { cursor:pointer; color:var(--muted); font-size:12px; padding:4px; }
-.note-month { border-left:1px solid var(--line); margin-left:8px; }
+.note-year,.note-month { padding-inline:6px; }
+.note-year summary,.note-month summary { cursor:pointer; color:var(--muted); font-size:13px; line-height:30px; padding-inline:4px; }
+.note-month { border-left:1px solid var(--line); margin-left:12px; }
+.note-month .document-tile { margin-left:10px; width:calc(100% - 10px); }
 .folder-toolbar { display:flex; align-items:center; justify-content:space-between; gap:4px; padding:3px; border-bottom:1px solid var(--line); }
-.folder-choice { display:flex; width:100%; min-width:0; align-items:center; gap:7px; padding:6px 7px; background:transparent;
+.folder-choice { display:flex; width:100%; min-width:0; align-items:center; gap:4px; min-height:30px; padding:0 6px; background:transparent;
   text-align:left; border:0; border-radius:7px; color:var(--muted); font-size:13px; }
 .folder-choice > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.folder-choice:hover,.folder-choice[aria-pressed="true"] { background:var(--violet-soft); color:var(--primary-dark); }
-.folder-line { display:flex; align-items:center; gap:2px; }
-.folder-line .folder-choice { flex:1; }
-.folder-toggle,.folder-toggle-spacer { display:grid; place-items:center; width:24px; height:27px; flex:none; }
-.folder-children { margin-left:12px; padding-left:4px; border-left:1px solid var(--line); }
+.folder-choice:hover,.folder-choice[aria-pressed="true"] { color:var(--primary-dark); }
+.folder-row { display:flex; align-items:center; }
+.folder-row .folder-choice { flex:1; }
+.folder-menu { width:28px; height:28px; flex:none; }
+.folder-menu:hover { background:transparent; color:var(--primary-dark); }
+.folder-choice.drop-target { outline:1px dashed var(--primary); outline-offset:-1px; }
+.folder-chevron { display:grid; place-items:center; width:14px; flex:none; }
+.folder-children { margin-left:12px; padding-left:5px; border-left:1px solid var(--line); }
+.note-tile.document-tile { gap:4px; min-height:30px; padding:0 6px 0 24px; }
+.document-tile .note-symbol { width:16px; height:16px; border-radius:0; background:transparent; }
 .notebook-tree { padding:4px; }
 .notebook-tree > p { padding:10px; color:var(--muted); font-size:12px; }
 .folder-form { display:grid; gap:7px; padding:9px; border-bottom:1px solid var(--line); }

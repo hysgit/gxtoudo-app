@@ -463,12 +463,48 @@ export function saveNoteFolder(state,account,team,section,uid,name,parent='') {
   const title=String(name||'').trim();
   if (!customNotebook(section)||!title||title.length>100) throw new Error('请输入 1 到 100 字的目录名称');
   const folders=noteFolders(state,team,section);
+  const current=folders.find(folder=>folder.uid===uid);
   const target=folders.find(folder=>folder.uid===parent);
   if (parent&&!target) throw new Error('上级目录已失效，请重新选择');
+  if (current&&!noteFolderTargets(folders,current.uid).some(folder=>folder.uid===parent)&&parent) {
+    throw new Error('不能移动到本目录或其子目录，且目录最多三层');
+  }
   if (target?.depth===3) throw new Error('目录最多三层');
-  if (folders.some(folder=>folder.parent===parent&&folder.name===title)) throw new Error('同一层已有这个目录');
-  put(state,account,team,T.note,uid,{name:title,title,conversation_version:1,attachments:'[]',status:0,
+  if (folders.some(folder=>folder.uid!==uid&&folder.parent===parent&&folder.name===title)) throw new Error('同一层已有这个目录');
+  return put(state,account,team,T.note,uid,{name:title,title,
+    ...(current?{}:{conversation_version:1,attachments:'[]',status:0}),
     notebook_section:section+':folder:'+parent});
+}
+
+export function noteFolderTargets(folders,uid) {
+  const subtree=new Set([uid]);
+  const root=folders.find(folder=>folder.uid===uid);
+  if (!root) return [];
+  let height=1;
+  for (const folder of folders) if (subtree.has(folder.parent)) {
+    subtree.add(folder.uid);
+    height=Math.max(height,folder.depth-root.depth+1);
+  }
+  return folders.filter(folder=>!subtree.has(folder.uid)&&folder.depth+height<=3);
+}
+
+export function deleteNoteFolder(state,account,team,section,uid) {
+  const folder=get(state,team,T.note,uid);
+  if (!folder||folder.removed||!isNoteFolder(folder)||noteSection(folder)!==section) throw new Error('目录已失效');
+  const parent=noteParent(folder);
+  const rows=list(state,team,T.note).filter(row=>noteSection(row)===section);
+  const siblings=new Set(rows.filter(row=>row.uid!==uid&&isNoteFolder(row)&&noteParent(row)===parent).map(noteTitle));
+  const children=rows.filter(row=>noteParent(row)===uid);
+  for (const child of children) if (isNoteFolder(child)) {
+    const title=noteTitle(child);
+    if (siblings.has(title)) throw new Error(`上级目录已有同名子目录「${title}」，请先改名或移动`);
+    siblings.add(title);
+  }
+  for (const child of children) put(state,account,team,T.note,child.uid,{
+    notebook_section:isNoteFolder(child)?section+':folder:'+parent:documentSection(section,parent),
+  });
+  remove(state,folder);
+  return parent;
 }
 
 export function noteEntries(state, row) {

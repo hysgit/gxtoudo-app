@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { createWebServer } from '../server.mjs';
 import { fixture, listen } from './fixture.mjs';
 import { T, amount, decimal, applyPage, get, put, saveTask, taskViews, taskSnapshot, toggleTask, restoreTaskChecks,
-  creditCardEntries, creditCardPeriod, creditCardAmounts } from '../public/domain.mjs';
+  creditCardEntries, creditCardPeriod, creditCardAmounts, saveNoteFolder, deleteNoteFolder, noteFolders, noteParent } from '../public/domain.mjs';
 import { markdown } from '../public/view.mjs';
 
 test('扫码会话由网页代理持有，同源请求可同步并读取附件', async t=>{
@@ -91,6 +91,28 @@ test('便签 Markdown 能展示链接和引用，原样转义 HTML 与危险链�
   assert.match(html,/href="https:\/\/example.com\/\?a=1&amp;b=2"/);
   assert.doesNotMatch(html,/href="javascript:|<img/);
   assert.match(html,/&lt;img/);
+});
+
+test('目录移动校验循环和三层深度，删除时保留子目录与文档',()=>{
+  const state={rows:{}};
+  const folder=(uid,name,parent)=>saveNoteFolder(state,42,71,'diary',uid,name,parent);
+  folder('49-a','目录甲','');
+  folder('49-b','目录乙','49-a');
+  folder('49-c','目录丙','49-b');
+  folder('49-d','目录丁','');
+  put(state,42,71,T.note,'49-doc',{title:'记录',notebook_section:'diary:doc:49-b'});
+  assert.throws(()=>folder('49-a','目录甲','49-c'),/子目录/);
+  assert.throws(()=>folder('49-a','目录甲','49-d'),/最多三层/);
+  folder('49-b','目录乙改名','49-d');
+  assert.equal(noteFolders(state,71,'diary').find(x=>x.uid==='49-c').path,'目录丁 / 目录乙改名 / 目录丙');
+  folder('49-e','目录丙','49-d');
+  assert.throws(()=>deleteNoteFolder(state,42,71,'diary','49-b'),/同名/);
+  assert.equal(noteParent(get(state,71,T.note,'49-doc')),'49-b');
+  folder('49-e','不同名','49-d');
+  assert.equal(deleteNoteFolder(state,42,71,'diary','49-b'),'49-d');
+  assert.equal(noteParent(get(state,71,T.note,'49-doc')),'49-d');
+  assert.equal(noteParent(get(state,71,T.note,'49-c')),'49-d');
+  assert.equal(get(state,71,T.note,'49-b').removed,true);
 });
 
 test('信用卡账单按周期和币种计算，手选还款冲减且保留排除明细',()=>{
