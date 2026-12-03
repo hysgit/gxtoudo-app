@@ -296,7 +296,15 @@ class _BillEditorState extends State<BillEditor> {
             onSelected: (next) => selectChoice(kind, next),
             itemBuilder: (_) => [
               for (final item in options)
-                PopupMenuItem(value: item, height: 40, child: Text(item)),
+                PopupMenuItem(
+                  value: item,
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  child: Text(item),
+                ),
             ],
             child: InputDecorator(
               decoration: InputDecoration(

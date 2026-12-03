@@ -525,7 +525,7 @@ void main() {
     await tester.tap(channel);
     await tester.pumpAndSettle();
     final wechat = find.widgetWithText(PopupMenuItem<String>, '微信');
-    expect(tester.getSize(wechat).height, 40);
+    expect(tester.getSize(wechat).height, 32);
     await tester.tap(wechat);
     await tester.pumpAndSettle();
     expect(
@@ -536,7 +536,7 @@ void main() {
     await tester.tap(party);
     await tester.pumpAndSettle();
     final bank = find.widgetWithText(PopupMenuItem<String>, '工行卡');
-    expect(tester.getSize(bank).height, 40);
+    expect(tester.getSize(bank).height, 32);
     await tester.tap(bank);
     await tester.pumpAndSettle();
     expect(

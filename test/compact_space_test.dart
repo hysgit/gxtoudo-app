@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gxtodo/api.dart';
 import 'package:gxtodo/controller.dart';
@@ -52,6 +53,46 @@ void main() {
     await tester.tap(find.text('任务'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('侧边菜单直接打开桌面端扫码页，返回后回到任务', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final channels = {
+      for (final type in ['method', 'event', 'deviceOrientation'])
+        MethodChannel('dev.steenbakker.mobile_scanner/scanner/$type'),
+    };
+    for (final channel in channels) {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'state' => 0,
+          'request' => false,
+          _ => null,
+        },
+      );
+    }
+    addTearDown(() {
+      for (final channel in channels) {
+        messenger.setMockMethodCallHandler(channel, null);
+      }
+    });
+
+    await open(tester);
+    final scaffold = tester.state<ScaffoldState>(find.byType(Scaffold));
+    scaffold.openDrawer();
+    await tester.pumpAndSettle();
+    final shortcut = find.descendant(
+      of: find.byType(Drawer),
+      matching: find.text('扫码登录桌面端'),
+    );
+    await tester.tap(shortcut);
+    await tester.pumpAndSettle();
+    expect(find.text('扫描桌面登录码'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(scaffold.isDrawerOpen, isFalse);
+    expect(find.text('任务'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('左右边缘按指定方向切空间并循环，切换时保留任务页', (tester) async {
     await open(tester);

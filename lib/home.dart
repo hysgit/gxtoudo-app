@@ -6,6 +6,7 @@ import 'backup_page.dart';
 import 'catalog.dart';
 import 'cloud_pages.dart';
 import 'controller.dart';
+import 'desktop_login.dart';
 import 'domain.dart';
 import 'note_editor.dart';
 import 'notes.dart';
@@ -361,6 +362,14 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
               },
             ),
           const Divider(height: 22),
+          if (controller.account != null &&
+              (Theme.of(context).platform == TargetPlatform.android ||
+                  Theme.of(context).platform == TargetPlatform.iOS))
+            _drawerItem(
+              Icons.qr_code_scanner,
+              '扫码登录桌面端',
+              () => scanDesktopLogin(context, controller),
+            ),
           _drawerItem(
             Icons.groups_outlined,
             '团队空间',
