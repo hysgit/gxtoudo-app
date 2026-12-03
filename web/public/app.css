@@ -303,6 +303,8 @@ kbd { border:1px solid #e3e3ef; border-radius:5px; padding:1px 4px; font:11px/1.
 .inline-folder { display:flex; align-items:center; flex-wrap:wrap; gap:7px; color:var(--muted); font-size:12px; }
 .inline-folder select { min-width:min(210px,100%); max-width:100%; border:1px solid var(--line); border-radius:7px; padding:5px; background:#fbfbfe; }
 .editor-attachment-tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.document-image-draft { display:flex; flex-wrap:wrap; gap:8px; }
+.document-image-draft img { width:auto; max-width:min(100%,160px); height:86px; object-fit:contain; border:1px solid var(--line); border-radius:8px; }
 .note-edit-error { color:var(--expense); font-size:12px; }
 .note-edit-error:empty,.folder-form .error-text:empty { display:none; }
 .inline-actions { display:flex; gap:4px; flex:none; }
@@ -356,7 +358,7 @@ audio { display:block; max-width:100%; }
 :is(.document-body .markdown,.note-markdown-preview) h4 { font-size:1.25em; }
 :is(.document-body .markdown,.note-markdown-preview) h5 { font-size:1.08em; }
 @media (min-width:941px) {
-  .page-notes:has(.document-editor) { max-width:1820px; margin-inline:0; padding-inline:clamp(18px,2vw,32px); }
+  .page-notes { max-width:1820px; margin-inline:0; padding-inline:clamp(18px,1.4vw,28px); }
   .notes-grid:has(.document-editor) .notes-list { position:sticky; top:14px; }
 }
 .link { color:var(--primary); }

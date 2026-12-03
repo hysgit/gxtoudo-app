@@ -184,6 +184,7 @@ async function forgetAccount() {
   dialogPreviewObserver?.disconnect();
   for (const value of media.values()) if (value.url) URL.revokeObjectURL(value.url);
   media.clear();
+  for (const draft of noteEdits.values()) clearDocumentImages(draft);
   noteEdits.clear();
   ctx.collapsedNoteFolders.clear();
   if (mediaDialog.open) mediaDialog.close();
@@ -397,11 +398,27 @@ function openNoteEditor(existing) {
   document.querySelector(existing&&section!=='quick'?'#note-edit-form textarea':'#note-edit-form [name=name]')?.focus();
 }
 
+function clearDocumentImages(draft) {
+  for (const {url} of draft.files) URL.revokeObjectURL(url);
+  draft.files.length=0;
+}
+
+function addDocumentImages(draft, files) {
+  const images=files.filter(file=>file.type.startsWith('image/'));
+  if (!images.length) return;
+  if (images.some(file=>!file.size||file.size>100*1024*1024)) {
+    notify('图片必须非空，单文件上限 100 MB');
+    return;
+  }
+  draft.files.push(...images.map(file=>({file,url:URL.createObjectURL(file)})));
+  render();
+}
+
 async function saveNoteEdit(draft) {
   const local=workspace, account=ctx.account, {team,section,uid,existing,entries,parent}=draft;
   const name=draft.title.trim();
   if (!name) throw new Error('请输入便签标题');
-  const staged=await stageFiles(draft.files,T.entry);
+  const staged=await stageFiles(draft.files.map(({file})=>file),T.entry);
   const migration=existing?await migrationRows(existing,entries):[];
   const originals=entries.filter(row=>row.data.kind==='text');
   if (local!==workspace) throw new Error('登录状态已变更');
@@ -445,6 +462,7 @@ async function saveNoteEdit(draft) {
     }
     addFiles(state,staged,account,saved,T.entry);
   },staged);
+  clearDocumentImages(draft);
   noteEdits.delete(draft.key);
   if (ctx.noteEdit===draft) {
     Object.assign(ctx,{noteEdit:null,selected:uid,noteFolder:parent});
@@ -1004,7 +1022,10 @@ async function interact(button) {
     case 'folder-delete':confirmFolderDelete(data.id);break;
     case 'folder-cancel':ctx.folderDraft=null;render();break;
     case 'note-edit-cancel':
-      if (ctx.noteEdit) noteEdits.delete(ctx.noteEdit.key);
+      if (ctx.noteEdit) {
+        clearDocumentImages(ctx.noteEdit);
+        noteEdits.delete(ctx.noteEdit.key);
+      }
       ctx.noteEdit=null;render();break;
     case 'note-editor-mode':
       if (ctx.noteEdit) {
@@ -1013,7 +1034,7 @@ async function interact(button) {
       }
       break;
     case 'note-files-clear':
-      if (ctx.noteEdit) ctx.noteEdit.files=[];
+      if (ctx.noteEdit) clearDocumentImages(ctx.noteEdit);
       render();break;
     case 'open-media':await openMedia(button);break;
     case 'remove-entry': {
@@ -1109,6 +1130,18 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('compositionstart',()=>{composing=true;});
 document.addEventListener('compositionend',()=>{composing=false;});
+app.addEventListener('paste',event=>{
+  const draft=ctx.noteEdit;
+  if (!draft||draft.preview||draft.saving||!event.target.matches('#note-edit-form textarea')) return;
+  const clipboard=event.clipboardData;
+  if (!clipboard) return;
+  const files=[...clipboard.files].filter(file=>file.type.startsWith('image/'));
+  const images=files.length?files:[...clipboard.items]
+    .filter(item=>item.kind==='file'&&item.type.startsWith('image/')).map(item=>item.getAsFile()).filter(Boolean);
+  if (!images.length) return;
+  event.preventDefault();
+  addDocumentImages(draft,images);
+});
 document.addEventListener('change',event=>{
   const control=event.target;
   if (control.id==='space') {
@@ -1116,8 +1149,9 @@ document.addEventListener('change',event=>{
     render();
   }
   else if (control.id==='document-images'&&ctx.noteEdit&&control.files?.length) {
-    ctx.noteEdit.files.push(...control.files);
-    render();
+    const images=[...control.files];
+    control.value='';
+    addDocumentImages(ctx.noteEdit,images);
   }
   else if (control.id==='note-files'&&control.files?.length) {
     const files=[...control.files];control.value='';

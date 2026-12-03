@@ -389,8 +389,10 @@ function documentEditor(draft,folders) {
   const paragraph=position=>draft.preview
     ? `<div class="markdown note-markdown-preview">${markdown(draft.body[position])||'<p class="muted">暂无正文</p>'}</div>`
     : `<textarea name="body${position}" aria-label="${position?'段落':'正文'}" rows="${draft.body.length===1?18:7}"
-      maxlength="60000" placeholder="输入 Markdown 正文…">${h(draft.body[position])}</textarea>`;
+      maxlength="60000" placeholder="输入 Markdown 正文或粘贴图片…">${h(draft.body[position])}</textarea>`;
   const content=draft.entries.map(entry=>entry.data.kind==='text'?paragraph(index++):attachmentRow(entry)).join('');
+  const pendingImages=draft.files.length?`<div class="document-image-draft" aria-label="待保存图片">${draft.files.map(({url})=>
+    `<img src="${h(url)}" alt="待保存图片">`).join('')}</div>`:'';
   return `<form id="note-edit-form" class="note-editor ${isDocument?'document-editor':''}"
     data-single-body="${draft.body.length===1}" ${draft.saving?'inert':''}>
     <div class="note-head"><input type="text" name="name" maxlength="100" required aria-label="标题" placeholder="标题" value="${h(draft.title)}">
@@ -405,7 +407,8 @@ function documentEditor(draft,folders) {
         <div class="editor-attachment-tools"><label class="small-action">${icon('image',17)}插入图片
           <input type="file" id="document-images" multiple accept="image/*"></label>
           ${draft.files.length?`<small>已选 ${draft.files.length} 张图片</small>${action('清除已选图片','note-files-clear',null,'ghost')}`:''}</div>
-        </div>${content}${index===0?paragraph(0):''}`:''}
+        </div>
+        ${draft.preview?'':pendingImages}${content}${index===0?paragraph(0):''}${draft.preview?pendingImages:''}`:''}
       <p class="note-edit-error" role="alert">${h(draft.error)}</p>
     </div></form>`;
 }

@@ -291,6 +291,9 @@ try {
   await expectPage(content('.document-body','日记原地写作'),'日记正文保存');
   await expectPage(`document.querySelector('.document-body img')?.naturalWidth===16`,'日记内联插图显示');
   await expectPage(`document.querySelector('.note-tile.selected strong').textContent==='小路记录'`,'自定义名称不加日期');
+  await call('Emulation.setDeviceMetricsOverride',{width:2560,height:1269,deviceScaleFactor:1,mobile:false},sessionId);
+  await expectPage(`document.querySelector('#notes-list').getBoundingClientRect().left-
+    document.querySelector('.workspace').getBoundingClientRect().left<=30`,'宽屏便签阅读贴近左侧导航');
   await expectPage(`(() => {
     const file=document.querySelector('.document-tile.selected');
     const folder=file?.closest('.notebook-branch')?.querySelector(':scope > .folder-row .folder-line');
@@ -333,6 +336,25 @@ try {
   await screenshot('note-inline-edit');
   await submit('#note-edit-form');
   await expectPage(content('.document-body h4','两列日记'),'保存后正文按 Markdown 显示');
+
+  await choose('.note-head [data-act=edit]');
+  const clipboardResult=await evaluate(`(() => {
+    const editor=document.querySelector('#note-edit-form textarea');
+    const text=new DataTransfer();text.setData('text/plain','普通文本');
+    const textAllowed=editor.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:text}));
+    const images=new DataTransfer();
+    const payload='iVBORw0KGgoAAAANSUhEUgAAABAAAAAKCAIAAAAy3EnLAAAAGklEQVR4nGNM9D/MQApgIkk1w6gG4gDtgxUA2AIBh2gVloUAAAAASUVORK5CYII=';
+    images.items.add(new File([Uint8Array.from(atob(payload),ch=>ch.charCodeAt(0))],'clipboard-test.png',{type:'image/png'}));
+    const imageAllowed=editor.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:images}));
+    return [textAllowed,imageAllowed];
+  })()`);
+  assert.deepEqual(clipboardResult,[true,false]);
+  await expectPage(`document.querySelector('.document-image-draft img')?.naturalWidth===16 &&
+    document.querySelector('#note-edit-form textarea')?.value===${JSON.stringify(markdownDraft)}`,'粘贴图片直接预览并保留正文');
+  await choose('[data-act=note-editor-mode][data-mode=preview]');
+  await expectPage(`document.querySelector('.document-image-draft img')?.naturalWidth===16`,'Markdown 预览保留待保存图片');
+  await submit('#note-edit-form');
+  await expectPage('document.querySelectorAll(".document-body img").length === 2','粘贴图片保存为文档内联附件');
 
   await choose('[aria-label="管理目录 随笔"]');
   await set('#modal-form [name=name]','旅途笔记');
@@ -390,6 +412,7 @@ try {
   assert.equal(backend.records.get('51-card-payment').data.include_in_card_statement,1);
   assert.ok([...backend.records.values()].some(row=>row.data.content==='发送立即保存'));
   assert.ok([...backend.records.values()].some(row=>row.data.media_id));
+  assert.ok([...backend.records.values()].some(row=>row.data.media_name==='clipboard-test.png'&&row.data.media_id));
   assert.ok([...backend.records.values()].some(row=>row.data.title==='小路记录'&&row.data.notebook_section==='diary'));
   assert.ok([...backend.records.values()].some(row=>row.data.title==='参考资料'&&row.data.notebook_section==='info'));
   const baseDate=new Date();
