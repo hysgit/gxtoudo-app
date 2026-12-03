@@ -314,7 +314,7 @@ try {
   await choose('[data-act=note-section][data-section=diary]');
   await choose('.note-tile[data-act=select]');
   await choose('.note-head [data-act=edit]');
-  await expectPage(`document.querySelector('#note-edit-form textarea').getBoundingClientRect().height>=480`,'文档编辑区随屏幕放大');
+  await expectPage(`document.querySelector('.document-surface').getBoundingClientRect().height>=480`,'文档编辑区随屏幕放大');
   const markdownDraft='## 两列日记\n\n**原地写作**\n\n> 引用一段话';
   await set('#note-edit-form textarea',markdownDraft);
   await choose('[data-act=note-editor-mode][data-mode=preview]');
@@ -340,6 +340,7 @@ try {
   await choose('.note-head [data-act=edit]');
   const clipboardResult=await evaluate(`(() => {
     const editor=document.querySelector('#note-edit-form textarea');
+    editor.focus();editor.setSelectionRange(editor.value.indexOf('**'),editor.value.indexOf('**'));
     const text=new DataTransfer();text.setData('text/plain','普通文本');
     const textAllowed=editor.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:text}));
     const images=new DataTransfer();
@@ -349,12 +350,43 @@ try {
     return [textAllowed,imageAllowed];
   })()`);
   assert.deepEqual(clipboardResult,[true,false]);
-  await expectPage(`document.querySelector('.document-image-draft img')?.naturalWidth===16 &&
-    document.querySelector('#note-edit-form textarea')?.value===${JSON.stringify(markdownDraft)}`,'粘贴图片直接预览并保留正文');
+  await expectPage(`(() => {
+    const [above,image,below]=document.querySelector('.document-surface').children;
+    return above.value===${JSON.stringify(markdownDraft.slice(0,markdownDraft.indexOf('**')))}&&
+      image.querySelector('img')?.naturalWidth===16&&below.value.startsWith('**原地写作**');
+  })()`,'粘贴图片在光标位置，前后正文保留');
+  await evaluate(`(() => {
+    const editor=document.querySelector('[name=body2]'),field=document.querySelector('#document-images');
+    const caret=editor.value.indexOf('>');editor.setSelectionRange(caret,caret);
+    editor.blur();
+    const payload='iVBORw0KGgoAAAANSUhEUgAAABAAAAAKCAIAAAAy3EnLAAAAGklEQVR4nGNM9D/MQApgIkk1w6gG4gDtgxUA2AIBh2gVloUAAAAASUVORK5CYII=';
+    const items=new DataTransfer();
+    items.items.add(new File([Uint8Array.from(atob(payload),ch=>ch.charCodeAt(0))],'picked-inline.png',{type:'image/png'}));
+    field.files=items.files;field.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
+  await expectPage(`document.querySelectorAll('.document-image-draft').length===2 &&
+    document.querySelector('[name=body4]').value.startsWith('> 引用')`,'选择文件插入到失焦前的光标位置');
+  await screenshot('document-inline-images');
   await choose('[data-act=note-editor-mode][data-mode=preview]');
-  await expectPage(`document.querySelector('.document-image-draft img')?.naturalWidth===16`,'Markdown 预览保留待保存图片');
+  await expectPage(`(() => {
+    const [heading,first,bold,second,quote]=document.querySelector('.document-surface').children;
+    return !!heading.querySelector('h4')&&first.querySelector('img')?.naturalWidth===16&&!!bold.querySelector('strong')&&
+      second.querySelector('img')?.naturalWidth===16&&!!quote.querySelector('blockquote');
+  })()`,'Markdown 预览保留正文与两张图片的位置');
   await submit('#note-edit-form');
-  await expectPage('document.querySelectorAll(".document-body img").length === 2','粘贴图片保存为文档内联附件');
+  await expectPage(`(() => {
+    const children=document.querySelector('.document-body')?.children;
+    if(children?.length!==6) return false;
+    const [one,two,three,four,five,six]=children;
+    return !!one.querySelector('h4')&&!!two.querySelector('img')&&!!three.querySelector('strong')&&
+      !!four.querySelector('img')&&!!five.querySelector('blockquote')&&!!six.querySelector('img');
+  })()`,'保存后保持两张新图、文字和早前附件的相对顺序');
+  await choose('.note-head [data-act=edit]');
+  await expectPage(`(() => {
+    const blocks=document.querySelector('.document-surface').children;
+    return blocks[1].matches('.attachment-card')&&blocks[2].value.startsWith('**')&&blocks[3].matches('.attachment-card');
+  })()`,'重新打开编辑保持图片位置');
+  await choose('[data-act=note-edit-cancel]');
 
   await choose('[aria-label="管理目录 随笔"]');
   await set('#modal-form [name=name]','旅途笔记');
@@ -413,6 +445,12 @@ try {
   assert.ok([...backend.records.values()].some(row=>row.data.content==='发送立即保存'));
   assert.ok([...backend.records.values()].some(row=>row.data.media_id));
   assert.ok([...backend.records.values()].some(row=>row.data.media_name==='clipboard-test.png'&&row.data.media_id));
+  const syncedNote=[...backend.records.values()].find(row=>row.data.title==='小路记录');
+  const syncedBlocks=[...backend.records.values()].filter(row=>row.data.note_id===syncedNote.data.uid)
+    .sort((a,b)=>Number(a.data.entry_at)-Number(b.data.entry_at));
+  assert.deepEqual(syncedBlocks.map(row=>row.data.kind),['text','image','text','image','text','image']);
+  assert.equal(syncedBlocks[1].data.media_name,'clipboard-test.png');
+  assert.equal(syncedBlocks[3].data.media_name,'picked-inline.png');
   assert.ok([...backend.records.values()].some(row=>row.data.title==='小路记录'&&row.data.notebook_section==='diary'));
   assert.ok([...backend.records.values()].some(row=>row.data.title==='参考资料'&&row.data.notebook_section==='info'));
   const baseDate=new Date();

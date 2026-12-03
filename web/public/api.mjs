@@ -40,7 +40,7 @@ export async function stageFiles(files, table) {
 
 export function addFiles(state, staged, account, parent, table) {
   for (const { uid,data } of staged) put(state,account.id,parent.team,table,uid,
-    { ...data, note_id:parent.uid, parent_table:parent.table, entry_at:Date.now(), detached:0, media_id:'' });
+    { ...data, note_id:parent.uid, parent_table:parent.table, entry_at:data.entry_at??Date.now(), detached:0, media_id:'' });
 }
 
 export class Workspace {

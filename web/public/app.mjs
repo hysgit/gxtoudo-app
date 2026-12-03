@@ -387,9 +387,15 @@ function openNoteEditor(existing) {
   let draft=noteEdits.get(key);
   if (!draft) {
     const entries=existing?noteEntries(ctx.state,existing):[];
-    const body=entries.filter(row=>row.data.kind==='text').map(row=>row.data.content||'');
-    draft={ key, team, section, existing, uid:existing?.uid||id(T.note), entries, body:body.length?body:[''],
-      title:existing?noteTitle(existing):'', parent:existing?noteParent(existing):ctx.noteFolder, files:[] };
+    const blocks=[];
+    for (const original of entries) {
+      const {kind,content}=original.data;
+      if (kind!=='text'&&blocks.at(-1)?.kind!=='text') blocks.push({kind:'text',content:''});
+      blocks.push({kind,original,content:content??''});
+    }
+    if (blocks.at(-1)?.kind!=='text') blocks.push({kind:'text',content:''});
+    draft={ key, team, section, existing, uid:existing?.uid||id(T.note), entries, blocks,
+      title:existing?noteTitle(existing):'', parent:existing?noteParent(existing):ctx.noteFolder };
     noteEdits.set(key,draft);
   }
   ctx.selected=existing?.uid||null;
@@ -399,32 +405,95 @@ function openNoteEditor(existing) {
 }
 
 function clearDocumentImages(draft) {
-  for (const {url} of draft.files) URL.revokeObjectURL(url);
-  draft.files.length=0;
+  for (const {url} of draft.blocks) if (url) URL.revokeObjectURL(url);
 }
 
-function addDocumentImages(draft, files) {
+function addDocumentImages(draft, files, caret=draft.caret) {
   const images=files.filter(file=>file.type.startsWith('image/'));
   if (!images.length) return;
   if (images.some(file=>!file.size||file.size>100*1024*1024)) {
     notify('图片必须非空，单文件上限 100 MB');
     return;
   }
-  draft.files.push(...images.map(file=>({file,url:URL.createObjectURL(file)})));
+  const block=draft.blocks.includes(caret?.block)?caret.block:draft.blocks.findLast(block=>block.kind==='text');
+  const offset=caret?.block===block?Math.min(block.content.length,caret.offset):block.content.length;
+  const index=draft.blocks.indexOf(block);
+  const additions=images.map(file=>({kind:'image',file,url:URL.createObjectURL(file)}));
+  let next=block;
+  if (offset===0) {
+    draft.blocks.splice(index,0,...additions);
+  } else {
+    next={kind:'text',content:block.content.slice(offset)};
+    block.content=block.content.slice(0,offset);
+    draft.blocks.splice(index+1,0,...additions,next);
+  }
+  draft.preview=false;
   render();
+  const field=document.getElementById('note-edit-form')?.elements.namedItem('body'+draft.blocks.indexOf(next));
+  field?.focus({preventScroll:true});
+  field?.setSelectionRange(0,0);
+  draft.caret={block:next,offset:0};
+}
+
+function noteCaret(draft,field) {
+  return {block:draft.blocks[Number(field.name.slice(4))],offset:field.selectionStart};
+}
+
+function saveDocumentBlocks(state,account,saved,draft,staged,migration) {
+  const {team,uid,blocks}=draft;
+  const effective=blocks.filter(block=>block.original||block.file||block.content);
+  const first=effective.findIndex(block=>block.original);
+  let time=first<0?Date.now()-1:Math.max(0,(Number(effective[first].original.data.entry_at)||0)-first-1);
+  let inserting=false;
+  let fileIndex=0;
+  for (const {original,kind,content,file} of effective) {
+    if (!original) {
+      inserting=true;
+      time++;
+      if (file) {
+        const part=staged[fileIndex++];
+        addFiles(state,[{...part,data:{...part.data,entry_at:time}}],account,saved,T.entry);
+      } else {
+        put(state,account.id,team,T.entry,id(T.entry),{note_id:uid,kind,content,entry_at:time});
+      }
+      continue;
+    }
+    const key=original.uid||migration.find(row=>row.legacy===original.legacy)?.uid;
+    const previous=get(state,team,T.entry,key);
+    const changeContent=kind==='text'&&String(original.data.content??'')!==content;
+    if (!previous||previous.removed) {
+      if (changeContent||inserting) throw new Error('正文已在另一台设备更新，请取消后重新打开');
+      continue;
+    }
+    const at=Number(previous.data.entry_at)||0;
+    const position=inserting?Math.max(time+1,at):at;
+    if (changeContent&&previous.data.content!==original.data.content&&previous.data.content!==content) {
+      throw new Error('正文已在另一台设备更新，请取消后重新打开');
+    }
+    if (changeContent||position!==at) put(state,account.id,team,T.entry,key,{
+      ...(changeContent?{content}:{}),...(position!==at?{entry_at:position}:{}),
+    });
+    if (at>time) inserting=false;
+    time=position;
+  }
 }
 
 async function saveNoteEdit(draft) {
   const local=workspace, account=ctx.account, {team,section,uid,existing,entries,parent}=draft;
   const name=draft.title.trim();
   if (!name) throw new Error('请输入便签标题');
-  const staged=await stageFiles(draft.files.map(({file})=>file),T.entry);
+  const staged=await stageFiles(draft.blocks.filter(block=>block.file).map(({file})=>file),T.entry);
   const migration=existing?await migrationRows(existing,entries):[];
-  const originals=entries.filter(row=>row.data.kind==='text');
   if (local!==workspace) throw new Error('登录状态已变更');
   await edit(state=>{
     const latest=get(state,team,T.note,uid);
     if (existing&&(!latest||latest.removed)) throw new Error('便签已删除');
+    if (latest&&staged.length) {
+      const order=rows=>rows.map(row=>[row.uid||row.legacy,Number(row.data.entry_at)]);
+      if (JSON.stringify(order(noteEntries(state,latest)))!==JSON.stringify(order(entries))) {
+        throw new Error('文档顺序已在另一台设备更新，请取消后重新打开');
+      }
+    }
     const legacy=latest&&!Number(latest.data.conversation_version);
     if (legacy) migrate(state,existing,latest,migration,account.id);
     const patch={conversation_version:1};
@@ -443,24 +512,7 @@ async function saveNoteEdit(draft) {
       patch.notebook_section=documentSection(section,parent);
     }
     const saved=put(state,account.id,team,T.note,uid,patch);
-    if (section!=='quick') {
-      for (const [index,content] of draft.body.entries()) {
-        const original=originals[index];
-        if (original?.data.content===content || (!original&&!content)) continue;
-        const key=original?.uid||migration.find(row=>row.legacy===original?.legacy)?.uid;
-        if (!key) {
-          put(state,account.id,team,T.entry,id(T.entry),{note_id:uid,kind:'text',content,entry_at:Date.now()});
-          continue;
-        }
-        const previous=get(state,team,T.entry,key);
-        if (!previous || previous.removed) throw new Error('段落已在另一台设备删除，请取消后重新打开');
-        if (previous.data.content!==original.data.content&&previous.data.content!==content) {
-          throw new Error('正文已在另一台设备更新，请取消后重新打开');
-        }
-        put(state,account.id,team,T.entry,key,{content});
-      }
-    }
-    addFiles(state,staged,account,saved,T.entry);
+    if (section!=='quick') saveDocumentBlocks(state,account,saved,draft,staged,migration);
   },staged);
   clearDocumentImages(draft);
   noteEdits.delete(draft.key);
@@ -1034,7 +1086,18 @@ async function interact(button) {
       }
       break;
     case 'note-files-clear':
-      if (ctx.noteEdit) clearDocumentImages(ctx.noteEdit);
+      if (ctx.noteEdit) {
+        const draft=ctx.noteEdit;
+        clearDocumentImages(draft);
+        const blocks=[];
+        for (const block of draft.blocks) {
+          if (block.file) continue;
+          const previous=blocks.at(-1);
+          if (block.kind==='text'&&!block.original&&previous?.kind==='text') previous.content+=block.content;
+          else blocks.push(block);
+        }
+        draft.blocks=blocks;
+      }
       render();break;
     case 'open-media':await openMedia(button);break;
     case 'remove-entry': {
@@ -1121,7 +1184,7 @@ document.addEventListener('input',event=>{
   else if (control.closest('#note-edit-form')&&ctx.noteEdit) {
     if (control.name==='name') ctx.noteEdit.title=control.value;
     else if (control.name==='parent') ctx.noteEdit.parent=control.value;
-    else if (control.name?.startsWith('body')) ctx.noteEdit.body[Number(control.name.slice(4))]=control.value;
+    else if (control.matches('textarea')) ctx.noteEdit.blocks[Number(control.name.slice(4))].content=control.value;
   } else if (control.closest('#folder-form')&&ctx.folderDraft&&['name','parent'].includes(control.name)) {
     ctx.folderDraft[control.name]=control.value;
   }
@@ -1130,6 +1193,9 @@ document.addEventListener('input',event=>{
 });
 document.addEventListener('compositionstart',()=>{composing=true;});
 document.addEventListener('compositionend',()=>{composing=false;});
+app.addEventListener('focusout',event=>{
+  if (ctx.noteEdit&&event.target.matches('#note-edit-form textarea')) ctx.noteEdit.caret=noteCaret(ctx.noteEdit,event.target);
+});
 app.addEventListener('paste',event=>{
   const draft=ctx.noteEdit;
   if (!draft||draft.preview||draft.saving||!event.target.matches('#note-edit-form textarea')) return;
@@ -1140,7 +1206,7 @@ app.addEventListener('paste',event=>{
     .filter(item=>item.kind==='file'&&item.type.startsWith('image/')).map(item=>item.getAsFile()).filter(Boolean);
   if (!images.length) return;
   event.preventDefault();
-  addDocumentImages(draft,images);
+  addDocumentImages(draft,images,noteCaret(draft,event.target));
 });
 document.addEventListener('change',event=>{
   const control=event.target;
