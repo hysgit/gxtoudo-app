@@ -8,6 +8,8 @@ import 'domain.dart';
 import 'repository.dart';
 import 'sync.dart';
 
+enum TaskFilter { all, pending, completed, unscheduled }
+
 class TodoController extends ChangeNotifier {
   TodoController(
     this.repository, {
@@ -19,6 +21,9 @@ class TodoController extends ChangeNotifier {
   final bool automatic;
   final bool desktop;
   final Future<void> Function()? onLocalChange;
+  static const _taskFilterSetting = 'task_list_filter';
+  TaskFilter _taskFilter = TaskFilter.all;
+  TaskFilter get taskFilter => _taskFilter;
   Future<void> Function(Account)? onLogout;
   WorkspaceData data = WorkspaceData();
   Account? account;
@@ -56,6 +61,12 @@ class TodoController extends ChangeNotifier {
       }
       team = identity.personal;
       data = await repository.read(identity.scope);
+      final savedFilter = await repository.setting(_taskFilterSetting);
+      _taskFilter =
+          TaskFilter.values
+              .where((value) => value.name == savedFilter)
+              .firstOrNull ??
+          TaskFilter.all;
       ready = true;
     } catch (error) {
       initializationError = error.toString();
@@ -88,6 +99,12 @@ class TodoController extends ChangeNotifier {
   void selectSpace(int value) {
     team = value;
     _notify();
+  }
+
+  Future<void> selectTaskFilter(TaskFilter value) async {
+    _taskFilter = value;
+    _notify();
+    await repository.setSetting(_taskFilterSetting, value.name);
   }
 
   Future<void> changeServer(String value) async {

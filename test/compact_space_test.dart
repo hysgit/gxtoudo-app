@@ -9,9 +9,11 @@ import 'package:material_ui/material_ui.dart';
 import 'memory_repository.dart';
 
 void main() {
+  late MemoryRepository repository;
   late TodoController controller;
   setUp(() async {
-    controller = TodoController(MemoryRepository(), automatic: false);
+    repository = MemoryRepository();
+    controller = TodoController(repository, automatic: false);
     await controller.initialize();
     controller.account = const Account(
       server: 'https://example.invalid',
@@ -22,19 +24,17 @@ void main() {
       email: 'test@example.invalid',
       nickname: 'test',
     );
-    controller.data = WorkspaceData(
-      spaces: const [
+    await controller.mutate((data, identity) {
+      data.spaces = const [
         Space(10, '个人空间', 1, 1),
         Space(20, '团队甲', 11, 1),
         Space(30, '团队乙', 11, 1),
-      ],
-    );
+      ];
+      for (var i = 0; i < 24; i++) {
+        data.save(identity, 10, Tables.task, 'task-$i', {'name': '任务 $i'});
+      }
+    });
     controller.team = 10;
-    for (var i = 0; i < 24; i++) {
-      controller.data.save(controller.identity, 10, Tables.task, 'task-$i', {
-        'name': '任务 $i',
-      });
-    }
   });
   tearDown(() => controller.dispose());
 
@@ -110,6 +110,60 @@ void main() {
     await tester.dragFrom(const Offset(2, 350), const Offset(150, 0));
     await tester.pumpAndSettle();
     expect(controller.team, 10);
+  });
+
+  testWidgets('任务筛选在切换页面、回到前台、换空间和重启后保留', (tester) async {
+    await open(tester);
+    bool selected(String title) => tester
+        .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, title))
+        .selected;
+
+    expect(selected('全部'), isTrue);
+    expect(find.text('任务 0'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ChoiceChip, '已完成'));
+    await tester.pumpAndSettle();
+    expect(find.text('任务 0'), findsNothing);
+
+    await tester.tap(find.text('时间轴'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('任务'));
+    await tester.pumpAndSettle();
+    expect(selected('已完成'), isTrue);
+    expect(find.text('任务 0'), findsNothing);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(selected('已完成'), isTrue);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, '待完成'));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(2, 350), const Offset(150, 0));
+    await tester.pumpAndSettle();
+    expect(controller.team, 20);
+    expect(selected('待完成'), isTrue);
+
+    tester.state<ScaffoldState>(find.byType(Scaffold)).openDrawer();
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, '个人空间'));
+    await tester.pumpAndSettle();
+    expect(controller.team, 10);
+    expect(selected('待完成'), isTrue);
+
+    await tester.tap(find.widgetWithText(ChoiceChip, '已完成'));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ChoiceChip, '未安排'));
+    await tester.pumpAndSettle();
+    expect(selected('未安排'), isTrue);
+    expect(find.text('任务 0'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final restarted = TodoController(repository, automatic: false);
+    addTearDown(restarted.dispose);
+    await restarted.initialize();
+    await tester.pumpWidget(TodoApp(restarted));
+    await tester.pumpAndSettle();
+    expect(selected('未安排'), isTrue);
   });
 
   testWidgets('中间横滑、边缘短滑和外滑不切空间，边缘上下滑仍能滚动', (tester) async {

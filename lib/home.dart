@@ -76,7 +76,7 @@ class Workbench extends StatefulWidget {
 
 class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   TodoController get controller => widget.controller;
-  int tab = 0, filter = 0;
+  int tab = 0;
   DateTime selected = dayOnly(DateTime.now());
   String tag = '', query = '';
   bool search = false;
@@ -169,7 +169,6 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
 
   void selectTab(int value) => setState(() {
     tab = value;
-    filter = 0;
     tag = '';
     search = false;
     query = '';
@@ -181,7 +180,6 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     final current = spaces.indexWhere((space) => space.id == controller.team);
     final next = ((current < 0 ? 0 : current) + direction) % spaces.length;
     setState(() {
-      filter = 0;
       tag = '';
       search = false;
       query = '';
@@ -395,7 +393,6 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
             if (mounted && value != null) {
               setState(() {
                 tab = 1;
-                filter = 0;
                 tag = value;
                 search = false;
               });
@@ -725,16 +722,17 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
 
   Widget renderList(List<Task> tasks) {
     final today = dayOnly(DateTime.now());
+    final filter = controller.taskFilter;
     final visible =
         tasks.where(matches).map((task) => (task, task.listTime(today))).where((
           entry,
         ) {
           final done = entry.$1.done(controller.identity.user, entry.$2);
           return switch (filter) {
-            1 => !done,
-            2 => done,
-            3 => entry.$2 == 0,
-            _ => true,
+            TaskFilter.all => true,
+            TaskFilter.pending => !done,
+            TaskFilter.completed => done,
+            TaskFilter.unscheduled => entry.$2 == 0,
           };
         }).toList()..sort(
           (a, b) => (a.$2 == 0 ? 1 << 62 : a.$2).compareTo(
@@ -755,11 +753,22 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         Wrap(
           spacing: 8,
           children: [
-            for (final (index, title) in ['全部', '待完成', '已完成', '未安排'].indexed)
+            for (final (value, title) in const [
+              (TaskFilter.all, '全部'),
+              (TaskFilter.pending, '待完成'),
+              (TaskFilter.completed, '已完成'),
+              (TaskFilter.unscheduled, '未安排'),
+            ])
               ChoiceChip(
                 label: Text(title),
-                selected: filter == index,
-                onSelected: (_) => setState(() => filter = index),
+                selected: filter == value,
+                onSelected: (_) async {
+                  try {
+                    await controller.selectTaskFilter(value);
+                  } catch (_) {
+                    if (mounted) message(context, '任务筛选偏好保存失败');
+                  }
+                },
               ),
           ],
         ),
