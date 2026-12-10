@@ -88,11 +88,13 @@ void main() {
     addTearDown(controller.dispose);
     await controller.initialize();
     await controller.mutate((data, who) {
-      for (final (uid, date, currency, amount) in [
-        ('上一期人民币', '2026-10-11', 'CNY', '8.00'),
-        ('本期消费', '2026-10-12', 'CNY', '12.30'),
-        ('本期订阅', '2026-11-11', 'USD', '21.79'),
-        ('下一期美元', '2026-11-12', 'USD', '70.00'),
+      for (final (uid, date, currency, amount, type) in [
+        ('上一期人民币', '2026-10-11', 'CNY', '8.00', 'expense'),
+        ('本期消费', '2026-10-12', 'CNY', '12.30', 'expense'),
+        ('本期订阅', '2026-11-11', 'USD', '21.79', 'expense'),
+        ('下一期美元消费', '2026-11-12', 'USD', '70.00', 'expense'),
+        ('下一期美元入账', '2026-11-13', 'USD', '70.00', 'income'),
+        ('仅美元入账', '2026-12-12', 'USD', '10.00', 'income'),
       ]) {
         saveBill(
           data,
@@ -104,7 +106,7 @@ void main() {
             'date': date,
             'currency': currency,
             'amount': amount,
-            'type': 'expense',
+            'type': type,
             'channel': '支付宝',
             'party': '建设信用卡',
           },
@@ -207,9 +209,24 @@ void main() {
     final saved = controller.data.get(-1, Tables.bill, '上一期还款')!;
     expect(saved.data[billCardStatementField], 1);
     expect(billIncluded(saved.data), isTrue);
+    await tester.tap(find.byTooltip('上个账单月'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextButton, '8.00 元'), findsOneWidget);
+    expect(find.text('美元'), findsNothing);
+    expect(find.text('USD 0.00'), findsNothing);
+
     await tester.tap(find.byTooltip('下个账单月'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(TextButton, 'USD 70.00'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'USD 21.79'), findsOneWidget);
+    await tester.tap(find.byTooltip('下个账单月'));
+    await tester.pumpAndSettle();
+    expect(find.text('美元'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'USD 70.00'), findsNWidgets(2));
+    expect(find.text('USD 0.00'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('下个账单月'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextButton, 'USD 10.00'), findsOneWidget);
     await tester.tap(find.text('本月'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('账单'));

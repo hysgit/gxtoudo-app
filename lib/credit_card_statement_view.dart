@@ -164,6 +164,11 @@ class _CreditCardStatementViewState extends State<CreditCardStatementView> {
 
   Widget _currency(String card, String currency, CardStatementAmounts amounts) {
     final (:incoming, :outgoing, :net) = amounts.totals;
+    if (currency == 'USD' &&
+        incoming.units == BigInt.zero &&
+        outgoing.units == BigInt.zero) {
+      return const SizedBox.shrink();
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
