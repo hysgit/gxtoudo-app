@@ -334,9 +334,15 @@ try {
   await choose('#dialog [data-act=note-version]');
   await expectPage(content('#dialog .note-version-body h4','1. 信息记录内容'),'历史版本显示 Markdown 正文');
   await choose('#dialog [data-act=close]');
+  const infoId=await evaluate('document.querySelector(".note-tile.selected")?.dataset.id');
+  await call('Page.reload',{},sessionId);
+  await expectPage('!!document.querySelector(".page-notes")','重载后重新打开便签');
+  await choose('[data-act=note-section][data-section=info]');
+  await choose(`[data-id="${infoId}"]`);
+  await expectPage(content('.document-body','信息记录内容'),'重载后显示已保存的信息正文');
+  await evaluate("document.querySelector('#toast').textContent=''");
   await call('Emulation.setDeviceMetricsOverride',{width:2560,height:1271,deviceScaleFactor:1.5,mobile:false},sessionId);
   await expectPage(`Math.abs(document.querySelector('.note-content').getBoundingClientRect().bottom-innerHeight)<1`,'信息阅读区域铺到屏幕底边');
-  await delay(4600);
   await screenshot('note-info-layout',2560,1271,1.5);
   await choose('.note-head [data-act=edit]');
   await expectPage(`Math.abs(document.querySelector('.note-content').getBoundingClientRect().bottom-innerHeight)<1&&
