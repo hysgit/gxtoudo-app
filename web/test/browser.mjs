@@ -308,18 +308,24 @@ try {
   await expectPage(`!document.querySelector('.notes-list').textContent.includes('小路记录')`,'日记目录和信息独立');
   await choose('.page-actions [data-act=new]');
   await set('#note-edit-form [name=name]','参考资料');
-  await set('#note-edit-form textarea','信息记录内容');
+  await set('#note-edit-form textarea','## 信息记录内容\n#### 子标题\n### 下一节');
   await submit('#note-edit-form');
-  await expectPage(content('.document-body','信息记录内容'),'信息文档支持同一编辑形式');
+  await expectPage(`Array.from(document.querySelectorAll('.document-body :is(h4,h5)'),heading=>heading.textContent)
+    .join('|')==='1. 信息记录内容|1.1 子标题|1.2 下一节'`,'标题缺级时按实际章节连续编号');
   await choose('[data-act=note-section][data-section=diary]');
   await choose('.note-tile[data-act=select]');
   await choose('.note-head [data-act=edit]');
   await expectPage(`document.querySelector('.document-surface').getBoundingClientRect().height>=480`,'文档编辑区随屏幕放大');
-  const markdownDraft='## 两列日记\n\n**原地写作**\n\n> 引用一段话';
+  const markdownDraft='# 日记开篇\n## 两列日记\n\n**原地写作**\n\n> 引用一段话\n\n'+
+    ['```shell','# 代码注释','```','### 章节细节','# 第二章','## 下节'].join('\n');
+  const numberedHeadings=container=>`Array.from(document.querySelector(${JSON.stringify(container)})
+    ?.querySelectorAll('h3,h4,h5')||[],heading=>heading.textContent).join('|')===
+    '1. 日记开篇|1.1 两列日记|1.1.1 章节细节|2. 第二章|2.1 下节'`;
   await set('#note-edit-form textarea',markdownDraft);
   await choose('[data-act=note-editor-mode][data-mode=preview]');
-  await expectPage(`document.querySelector('.note-markdown-preview h4')?.textContent==='两列日记' &&
+  await expectPage(`(${numberedHeadings('.document-surface')}) &&
     document.querySelector('.note-markdown-preview strong')?.textContent==='原地写作' &&
+    document.querySelector('.note-markdown-preview pre')?.textContent==='# 代码注释' &&
     !!document.querySelector('.note-markdown-preview blockquote')`,'原地 Markdown 预览');
   await screenshot('note-markdown-preview');
   await choose('[data-act=note-editor-mode][data-mode=edit]');
@@ -335,7 +341,7 @@ try {
   await expectPage(`!!document.querySelector('.note-tile.selected')&&!!document.querySelector('[aria-label="收起生活"][aria-expanded=true]')`,'展开目录恢复子项');
   await screenshot('note-inline-edit');
   await submit('#note-edit-form');
-  await expectPage(content('.document-body h4','两列日记'),'保存后正文按 Markdown 显示');
+  await expectPage(numberedHeadings('.document-body'),'保存后正文标题按层级编号');
 
   await choose('.note-head [data-act=edit]');
   const clipboardResult=await evaluate(`(() => {
@@ -373,6 +379,7 @@ try {
     return !!heading.querySelector('h4')&&first.querySelector('img')?.naturalWidth===16&&!!bold.querySelector('strong')&&
       second.querySelector('img')?.naturalWidth===16&&!!quote.querySelector('blockquote');
   })()`,'Markdown 预览保留正文与两张图片的位置');
+  await expectPage(numberedHeadings('.document-surface'),'编辑预览中的标题跨图片连续编号');
   await submit('#note-edit-form');
   await expectPage(`(() => {
     const children=document.querySelector('.document-body')?.children;
@@ -381,6 +388,7 @@ try {
     return !!one.querySelector('h4')&&!!two.querySelector('img')&&!!three.querySelector('strong')&&
       !!four.querySelector('img')&&!!five.querySelector('blockquote')&&!!six.querySelector('img');
   })()`,'保存后保持两张新图、文字和早前附件的相对顺序');
+  await expectPage(numberedHeadings('.document-body'),'保存后的标题跨图片连续编号');
   await choose('.note-head [data-act=edit]');
   await expectPage(`(() => {
     const blocks=document.querySelector('.document-surface').children;
