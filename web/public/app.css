@@ -257,7 +257,11 @@ kbd { border:1px solid #e3e3ef; border-radius:5px; padding:1px 4px; font:11px/1.
 .type-tag.expense { background:#faedf0; }.type-tag.income { background:#e5f4ec; }
 .bill-detail-amount { display:block; font-size:23px; margin-top:7px; }
 .note-segments { margin-bottom:13px; }
-.notes-grid { display:grid; grid-template-columns:minmax(188px,280px) minmax(0,1fr); gap:15px; align-items:start; }
+.notes-grid { display:grid; grid-template-columns:var(--notes-list-width,280px) 15px minmax(0,1fr); align-items:start; }
+.notes-divider { align-self:stretch; min-height:40px; position:relative; cursor:col-resize; touch-action:none; }
+.notes-divider::before { content:""; position:absolute; inset:0 7px; background:var(--line); }
+.notes-divider:hover::before,.notes-divider:focus-visible::before { background:var(--primary); }
+.notes-divider:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; border-radius:4px; }
 .notes-list { padding:5px; max-height:70vh; overflow:auto; }
 .note-tile { width:100%; text-align:left; display:flex; align-items:center; gap:9px; padding:8px; min-height:44px; border:0; border-radius:9px; background:transparent; }
 .note-tile:hover,.note-tile.selected,.ai-thread:hover,.ai-thread.selected { background:#f0edff; color:var(--primary-dark); }
@@ -456,6 +460,7 @@ input[type="checkbox"] { accent-color:var(--primary); }.form-grid details { grid
   .row-main { grid-template-columns:minmax(0,1fr) 77px; }.priority { display:none; }.task-name { font-size:13px; }.task-date { font-size:10px; }
   .task-date svg { width:11px; height:11px; }.inspector { padding:13px; scroll-margin-top:125px; }
   .notes-grid,.ai-grid { grid-template-columns:1fr; gap:9px; }.notes-list,.ai-sidebar { max-height:193px; }.note-content { scroll-margin-top:125px; }
+  .notes-divider { display:none; }
   .note-segments button { padding-inline:10px; }
   .metric { gap:6px; padding:9px; }.currency-symbol { width:25px; height:25px; font-size:12px; }.ledger-table th,.ledger-table td { padding-inline:8px; }
   .signin { grid-template-columns:1fr; }.signin-brand { padding:22px 18px; gap:9px; }.signin-heading .brand-mark { display:none; }

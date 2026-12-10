@@ -74,6 +74,14 @@ const set=async (select,value)=>evaluate(`(() => {const field=document.querySele
   field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
 const submit=async selector=>evaluate(`document.querySelector(${JSON.stringify(selector)}).requestSubmit()`);
 const content=(selector,text)=>`document.querySelector(${JSON.stringify(selector)})?.textContent.includes(${JSON.stringify(text)})`;
+async function saveNoteShortcut() {
+  const handled=await evaluate(`!document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{
+    key:'s',ctrlKey:true,bubbles:true,cancelable:true
+  }))`);
+  assert.equal(handled,true,'Ctrl+S 由便签编辑器接管');
+  await expectPage(`!!document.querySelector('#note-edit-form:not([inert])')&&
+    document.querySelector('#toast')?.textContent==='便签已保存'`,'快捷保存后停留在编辑器');
+}
 async function wheel(selector,deltaY) {
   const point=await evaluate(`(() => {const b=document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
     return {x:b.left+b.width/2,y:b.top+Math.min(b.height/2,80)};})()`);
@@ -309,7 +317,12 @@ try {
   await choose('.page-actions [data-act=new]');
   await set('#note-edit-form [name=name]','参考资料');
   await set('#note-edit-form textarea','## 信息记录内容\n#### 子标题\n### 下一节');
-  await submit('#note-edit-form');
+  await evaluate('document.querySelector("#note-edit-form textarea").focus()');
+  await call('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'s',code:'KeyS',modifiers:2,windowsVirtualKeyCode:83},sessionId);
+  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'s',code:'KeyS',modifiers:2,windowsVirtualKeyCode:83},sessionId);
+  await expectPage(`!!document.querySelector('#note-edit-form:not([inert])')&&
+    document.querySelector('.note-tile.selected strong')?.textContent==='参考资料'`,'首次快捷保存创建文档并留在编辑器');
+  await choose('[data-act=note-edit-cancel]');
   await expectPage(`Array.from(document.querySelectorAll('.document-body :is(h4,h5)'),heading=>heading.textContent)
     .join('|')==='1. 信息记录内容|1.1 子标题|1.2 下一节'`,'标题缺级时按实际章节连续编号');
   await choose('[data-act=note-section][data-section=diary]');
@@ -380,6 +393,17 @@ try {
       second.querySelector('img')?.naturalWidth===16&&!!quote.querySelector('blockquote');
   })()`,'Markdown 预览保留正文与两张图片的位置');
   await expectPage(numberedHeadings('.document-surface'),'编辑预览中的标题跨图片连续编号');
+  await saveNoteShortcut();
+  await expectPage(numberedHeadings('.document-surface'),'快捷保存保留预览模式');
+  await choose('[data-act=note-editor-mode][data-mode=edit]');
+  await evaluate(`(() => {
+    const field=document.querySelector('#note-edit-form [name=body2]');
+    field.focus();field.setSelectionRange(3,5);
+  })()`);
+  await saveNoteShortcut();
+  await expectPage(`document.activeElement.name==='body2'&&document.activeElement.selectionStart===3&&
+    document.activeElement.selectionEnd===5&&document.querySelectorAll('.document-surface .attachment-card').length===3`,
+    '连续快捷保存保留当前段落和选区，图片数量不变');
   await submit('#note-edit-form');
   await expectPage(`(() => {
     const children=document.querySelector('.document-body')?.children;
@@ -507,6 +531,70 @@ try {
     document.querySelector('.task-row').textContent.includes('闰日重复任务')`,'年历点击有任务的日子时显示指定任务');
   await choose('[data-act=calendar-next]');
   await expectPage(`!!document.querySelector('.mini-day[data-date="2029-03-01"]') && !document.querySelector('.mini-day.has-tasks')`,'切换年份后清除旧年份标记');
+  for (const [index,name] of ['折叠目录','展开目录'].entries()) {
+    const folder='49-view-folder-'+index, note='49-view-note-'+index;
+    backend.seed(T.note,folder,{name,title:name,notebook_section:'info:folder:'});
+    backend.seed(T.note,note,{name:'长文 '+index,title:'长文 '+index,conversation_version:1,notebook_section:'info:doc:'+folder});
+    backend.seed(T.entry,'50-view-entry-'+index,{note_id:note,kind:'text',entry_at:Date.now(),
+      content:Array.from({length:40},(_,n)=>'# 小节 '+n+'\n\n阅读位置验证。').join('\n\n')});
+  }
+  for (const month of ['03','04']) {
+    backend.seed(T.note,'49-view-month-'+month,{name:'按月分类测试',notebook_section:'essence',
+      created_at:'2024-'+month+'-15T12:00:00.000Z'});
+  }
+  await goto('notes');
+  await choose('[data-act=sync]');
+  await choose('[data-act=note-section][data-section=info]');
+  const openLong='[data-id="49-view-note-1"]', folded='[data-id="49-view-folder-0"]';
+  await expectPage(`!!document.querySelector('${openLong}')`,'载入测试长文');
+  await choose(openLong);
+  const readingPosition='document.querySelector(".document-body")?.scrollTop';
+  await expectPage(`${readingPosition}===0 && document.querySelector('.document-body').scrollHeight>
+    document.querySelector('.document-body').clientHeight`,'首次打开长文从开头读取');
+  await evaluate('document.querySelector(".document-body").scrollTop=420');
+  await choose('[data-id="49-view-note-0"]');
+  await expectPage(`${readingPosition}===0`,'切换到未读文档从开头显示');
+  await choose(openLong);
+  await expectPage(`${readingPosition}===420`,'切回长文恢复其独立阅读位置');
+  await choose(folded);
+  await expectPage(`!document.querySelector('[data-id="49-view-note-0"]')&&!!document.querySelector('${openLong}')`,
+    '目录保留混合展开状态');
+
+  await choose('.note-head [data-act=edit]');
+  const handle=await evaluate(`(() => {const r=document.querySelector('.notes-divider').getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+30};})()`);
+  await call('Input.dispatchMouseEvent',{type:'mousePressed',...handle,button:'left',buttons:1,clickCount:1},sessionId);
+  const dragged={x:handle.x+120,y:handle.y};
+  await call('Input.dispatchMouseEvent',{type:'mouseMoved',...dragged,button:'left',buttons:1},sessionId);
+  await call('Input.dispatchMouseEvent',{type:'mouseReleased',...dragged,button:'left',buttons:0,clickCount:1},sessionId);
+  const listWidth='Math.round(document.querySelector("#notes-list").getBoundingClientRect().width)';
+  await expectPage(`${listWidth}===400&&!!document.querySelector('#note-edit-form')`,'拖动分界线调整目录宽度并保留编辑状态');
+  await screenshot('notes-resized-edit');
+  await choose('[data-act=note-edit-cancel]');
+
+  await choose('[data-act=note-section][data-section=essence]');
+  await choose('[data-note-group="month:2024-03"] > summary');
+  const monthsRestored=`document.querySelector('[data-note-group="month:2024-03"]')?.open===false&&
+    document.querySelector('[data-note-group="month:2024-04"]')?.open===true`;
+  await expectPage(monthsRestored,'月份可分别收起');
+  await call('Page.reload',{},sessionId);
+  await expectPage('!!document.querySelector(".page-notes")','刷新后重新进入便签');
+  await choose('[data-act=note-section][data-section=essence]');
+  await expectPage(monthsRestored,'刷新恢复月份展开状态');
+  await choose('[data-act=note-section][data-section=info]');
+  await expectPage(`${listWidth}===400&&!document.querySelector('[data-id="49-view-note-0"]')&&
+    !!document.querySelector('${openLong}')`,'刷新后恢复手动宽度及每个目录的展开状态');
+  await choose(openLong);
+  await expectPage(`${readingPosition}===420`,'刷新后重开长文恢复阅读位置');
+  await evaluate(`(() => {
+    const handle=document.querySelector('.notes-divider');
+    handle.focus();
+    handle.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',bubbles:true,cancelable:true}));
+  })()`);
+  await expectPage(`${listWidth}===380`,'分界线可用键盘缩窄目录');
+  await screenshot('notes-resized-narrow',390,844);
+  await expectPage(`!document.querySelector('.notes-divider').offsetWidth&&
+    document.documentElement.scrollWidth<=innerWidth`,'窄屏纵向布局隐藏分界线');
   assert.deepEqual(errors,[]);
   console.log('Chromium 通过信用卡账单、同步、便签 Markdown、两列年历、四象限和原有业务验收。');
 } finally {

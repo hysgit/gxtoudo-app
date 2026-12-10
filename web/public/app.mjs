@@ -18,7 +18,8 @@ const ctx={
   calendarDate:new Date(), calendarView:'month', day:null, filter:defaultFilter(initialPage), month:today().slice(0,7), billFilter:null, archive:false,
   statements:false, statementMonth:today().slice(0,7), statementFilter:null, statementDay,
   noteSection:'quick', noteDraft:'', recording:false, canDictate:!!SpeechRecognition,
-  noteFolder:'', folderDraft:null, noteEdit:null, collapsedNoteFolders:new Set(),
+  noteFolder:'', folderDraft:null, noteEdit:null,
+  noteCollapsed:(id)=>readNotePreference(notePreferenceKey('collapsed',ctx.noteSection,id))==='1',
   ai:{ conversations:[], turns:[], thread:'', draft:'', file:null },
   status:'正在同步', syncFailed:false,
 };
@@ -28,12 +29,78 @@ let login={ loading:true, message:'正在获取登录二维码…' };
 let composing=false;
 const media=new Map();
 const noteEdits=new Map();
+const notePreferences=new Map();
+let noteListWidth=Number(readNotePreference('gxtodo-note-list-width'))||280;
 let modalURL, mediaJob=0;
 
 function pageFromHash() {
   const value=location.hash.slice(1);
   return Object.hasOwn(pages,value)?value:'tasks';
 }
+
+function notePreferenceKey(kind,...parts) {
+  return 'gxtodo-note-'+kind+':'+JSON.stringify([ctx.account.server,ctx.account.id,ctx.team,...parts]);
+}
+
+function readNotePreference(key) {
+  try { return localStorage.getItem(key); }
+  catch { return notePreferences.get(key)??null; }
+}
+
+function writeNotePreference(key,value) {
+  try {
+    if (localStorage.getItem(key)===value) return;
+    if (value===null) localStorage.removeItem(key);
+    else localStorage.setItem(key,value);
+  } catch {
+    if (value===null) notePreferences.delete(key);
+    else notePreferences.set(key,value);
+  }
+}
+
+function rememberReadingPosition(body) {
+  if (body?.dataset?.readingKey) {
+    writeNotePreference(body.dataset.readingKey,body.scrollTop>0?String(body.scrollTop):null);
+  }
+}
+
+function applyNoteListWidth() {
+  const handle=app.querySelector('.notes-divider');
+  if (!handle || !handle.offsetWidth) return;
+  const grid=handle.parentElement;
+  const maxWidth=Math.max(188,Math.min(620,grid.clientWidth-335));
+  const width=Math.round(Math.max(188,Math.min(noteListWidth,maxWidth)));
+  grid.style.setProperty('--notes-list-width',width+'px');
+  handle.setAttribute('aria-valuemax',String(maxWidth));
+  handle.setAttribute('aria-valuenow',String(width));
+}
+
+let noteResize=null;
+app.addEventListener('pointerdown',event=>{
+  const handle=event.target.closest('.notes-divider');
+  if (!handle||event.button!==0||noteResize) return;
+  event.preventDefault();
+  noteResize={pointer:event.pointerId,x:event.clientX,width:Number(handle.getAttribute('aria-valuenow'))};
+  app.setPointerCapture(event.pointerId);
+});
+app.addEventListener('pointermove',event=>{
+  if (noteResize?.pointer!==event.pointerId) return;
+  noteListWidth=Math.max(188,Math.min(620,noteResize.width+event.clientX-noteResize.x));
+  applyNoteListWidth();
+});
+app.addEventListener('lostpointercapture',event=>{
+  if (noteResize?.pointer!==event.pointerId) return;
+  noteResize=null;
+  persistNoteListWidth();
+});
+function persistNoteListWidth() {
+  const visibleWidth=Number(app.querySelector('.notes-divider')?.getAttribute('aria-valuenow'));
+  if (visibleWidth>=188) noteListWidth=visibleWidth;
+  writeNotePreference('gxtodo-note-list-width',String(noteListWidth));
+}
+window.addEventListener('resize',applyNoteListWidth);
+app.addEventListener('scrollend',event=>rememberReadingPosition(event.target),true);
+window.addEventListener('pagehide',()=>rememberReadingPosition(app.querySelector('.document-body')));
 
 function statementDayKey(account,card) {
   return `gxtodo-card-day:${JSON.stringify([account.server,account.id,card])}`;
@@ -61,6 +128,7 @@ function status(message,failed=false) {
 }
 function render({ bottom=false }={}) {
   if (composing) return;
+  rememberReadingPosition(app.querySelector('.document-body'));
   const active=document.activeElement;
   const field=active?.matches('#search,#note-send textarea,#ai-send textarea') ? active.closest('form')?.id : null;
   const search=active?.id==='search';
@@ -72,16 +140,22 @@ function render({ bottom=false }={}) {
     ? { ...active.dataset } : null;
   const scrollIds=['note-messages','notes-list','ai-turns','year-month-grid','quadrant-1','quadrant-2','quadrant-3','quadrant-4'];
   const previousScroll=Object.fromEntries(scrollIds.map(id=>[id,document.getElementById(id)?.scrollTop||0]));
-  const collapsed=[...app.querySelectorAll('details:not([open]) > summary')].map(node=>node.textContent);
+  const collapsed=[...app.querySelectorAll('details:not([open]):not([data-note-group]) > summary')].map(node=>node.textContent);
   app.innerHTML=ctx.account&&ctx.state?shell(ctx):signin(login);
-  for (const summary of app.querySelectorAll('details > summary')) {
+  for (const summary of app.querySelectorAll('details:not([data-note-group]) > summary')) {
     if (collapsed.includes(summary.textContent)) summary.parentElement.open=false;
   }
   app.setAttribute('aria-busy',String(!ctx.account&&login.loading));
   if (ctx.account&&ctx.state) {
+    applyNoteListWidth();
     for (const id of scrollIds) {
       const node=document.getElementById(id);
-      if (node) node.scrollTop=bottom&&(id==='note-messages'||id==='ai-turns')?node.scrollHeight:previousScroll[id];
+      if (!node) continue;
+      if (node.classList.contains('document-body')) {
+        const key=notePreferenceKey('reading',ctx.selected);
+        node.dataset.readingKey=key;
+        node.scrollTop=Number(readNotePreference(key))||0;
+      } else node.scrollTop=bottom&&(id==='note-messages'||id==='ai-turns')?node.scrollHeight:previousScroll[id];
     }
     if (search||field||draftField) {
       const next=draftField?document.getElementById(draftField[0])?.elements.namedItem(draftField[1]):
@@ -186,7 +260,6 @@ async function forgetAccount() {
   media.clear();
   for (const draft of noteEdits.values()) clearDocumentImages(draft);
   noteEdits.clear();
-  ctx.collapsedNoteFolders.clear();
   if (mediaDialog.open) mediaDialog.close();
   if (dialog.open) dialog.close();
   Object.assign(ctx,{ account:null, state:null, selected:null, query:'', noteDraft:'', noteFolder:'', folderDraft:null, noteEdit:null, recording:false,
@@ -381,20 +454,24 @@ function migrate(state,opened,current,migration,accountID) {
   for (const entry of migration) put(state,accountID,current.team,T.entry,entry.uid,{ ...entry.data,note_id:current.uid });
 }
 
+function documentBlocks(entries) {
+  const blocks=[];
+  for (const original of entries) {
+    const {kind,content}=original.data;
+    if (kind!=='text'&&blocks.at(-1)?.kind!=='text') blocks.push({kind:'text',content:''});
+    blocks.push({kind,original,content:content??''});
+  }
+  if (blocks.at(-1)?.kind!=='text') blocks.push({kind:'text',content:''});
+  return blocks;
+}
+
 function openNoteEditor(existing) {
   const team=ctx.team, section=ctx.noteSection;
   const key=JSON.stringify([team,section,existing?.uid||'']);
   let draft=noteEdits.get(key);
   if (!draft) {
     const entries=existing?noteEntries(ctx.state,existing):[];
-    const blocks=[];
-    for (const original of entries) {
-      const {kind,content}=original.data;
-      if (kind!=='text'&&blocks.at(-1)?.kind!=='text') blocks.push({kind:'text',content:''});
-      blocks.push({kind,original,content:content??''});
-    }
-    if (blocks.at(-1)?.kind!=='text') blocks.push({kind:'text',content:''});
-    draft={ key, team, section, existing, uid:existing?.uid||id(T.note), entries, blocks,
+    draft={ key, team, section, existing, uid:existing?.uid||id(T.note), entries, blocks:documentBlocks(entries),
       title:existing?noteTitle(existing):'', parent:existing?noteParent(existing):ctx.noteFolder };
     noteEdits.set(key,draft);
   }
@@ -446,15 +523,20 @@ function saveDocumentBlocks(state,account,saved,draft,staged,migration) {
   let time=first<0?Date.now()-1:Math.max(0,(Number(effective[first].original.data.entry_at)||0)-first-1);
   let inserting=false;
   let fileIndex=0;
-  for (const {original,kind,content,file} of effective) {
+  const keys=new Map();
+  for (const block of effective) {
+    const {original,kind,content,file}=block;
     if (!original) {
       inserting=true;
       time++;
       if (file) {
         const part=staged[fileIndex++];
         addFiles(state,[{...part,data:{...part.data,entry_at:time}}],account,saved,T.entry);
+        keys.set(block,part.uid);
       } else {
-        put(state,account.id,team,T.entry,id(T.entry),{note_id:uid,kind,content,entry_at:time});
+        const key=id(T.entry);
+        put(state,account.id,team,T.entry,key,{note_id:uid,kind,content,entry_at:time});
+        keys.set(block,key);
       }
       continue;
     }
@@ -466,6 +548,7 @@ function saveDocumentBlocks(state,account,saved,draft,staged,migration) {
       continue;
     }
     const at=Number(previous.data.entry_at)||0;
+    keys.set(block,key);
     const position=inserting?Math.max(time+1,at):at;
     if (changeContent&&previous.data.content!==original.data.content&&previous.data.content!==content) {
       throw new Error('正文已在另一台设备更新，请取消后重新打开');
@@ -476,15 +559,17 @@ function saveDocumentBlocks(state,account,saved,draft,staged,migration) {
     if (at>time) inserting=false;
     time=position;
   }
+  return keys;
 }
 
-async function saveNoteEdit(draft) {
+async function saveNoteEdit(draft,keepEditing=false) {
   const local=workspace, account=ctx.account, {team,section,uid,existing,entries,parent}=draft;
   const name=draft.title.trim();
   if (!name) throw new Error('请输入便签标题');
   const staged=await stageFiles(draft.blocks.filter(block=>block.file).map(({file})=>file),T.entry);
   const migration=existing?await migrationRows(existing,entries):[];
   if (local!==workspace) throw new Error('登录状态已变更');
+  let saved, savedEntries, savedKeys;
   await edit(state=>{
     const latest=get(state,team,T.note,uid);
     if (existing&&(!latest||latest.removed)) throw new Error('便签已删除');
@@ -511,17 +596,25 @@ async function saveNoteEdit(draft) {
       }
       patch.notebook_section=documentSection(section,parent);
     }
-    const saved=put(state,account.id,team,T.note,uid,patch);
-    if (section!=='quick') saveDocumentBlocks(state,account,saved,draft,staged,migration);
+    saved=put(state,account.id,team,T.note,uid,patch);
+    if (section!=='quick') savedKeys=saveDocumentBlocks(state,account,saved,draft,staged,migration);
+    if (keepEditing) savedEntries=noteEntries(state,saved);
   },staged);
+  if (local!==workspace) return;
   clearDocumentImages(draft);
   noteEdits.delete(draft.key);
-  if (ctx.noteEdit===draft) {
-    Object.assign(ctx,{noteEdit:null,selected:uid,noteFolder:parent});
-    revealNoteFolder(parent);
+  const savedParent=noteParent(saved);
+  if (keepEditing) {
+    Object.assign(draft,{key:JSON.stringify([team,section,uid]),existing:saved,entries:savedEntries,
+      title:noteTitle(saved),parent:savedParent,blocks:documentBlocks(savedEntries),caret:null});
+    noteEdits.set(draft.key,draft);
   }
-  render();
+  if (ctx.noteEdit===draft) {
+    Object.assign(ctx,{noteEdit:keepEditing?draft:null,selected:uid,noteFolder:savedParent});
+    if (!existing||noteParent(existing)!==savedParent) revealNoteFolder(savedParent);
+  }
   notify('便签已保存');
+  return savedKeys;
 }
 
 function createFolderEditor() {
@@ -532,10 +625,10 @@ function createFolderEditor() {
 }
 
 function revealNoteFolder(uid) {
-  if (!uid||ctx.collapsedNoteFolders.size===0) return;
+  if (!uid) return;
   const folders=new Map(noteFolders(ctx.state,ctx.team,ctx.noteSection).map(folder=>[folder.uid,folder.parent]));
   while (uid && folders.has(uid)) {
-    ctx.collapsedNoteFolders.delete(uid);
+    writeNotePreference(notePreferenceKey('collapsed',ctx.noteSection,'folder:'+uid),null);
     uid=folders.get(uid);
   }
 }
@@ -591,7 +684,7 @@ function confirmFolderDelete(uid) {
     if (ctx.noteFolder===uid) ctx.noteFolder=parent;
     if (ctx.noteEdit?.parent===uid) ctx.noteEdit.parent=parent;
     if (ctx.folderDraft?.parent===uid) ctx.folderDraft.parent=parent;
-    ctx.collapsedNoteFolders.delete(uid);
+    writeNotePreference(notePreferenceKey('collapsed',section,'folder:'+uid),null);
     revealNoteFolder(parent);
     render();
     notify('目录已删除');
@@ -1067,7 +1160,10 @@ async function interact(button) {
       render();break;
     case 'note-folder':
       ctx.noteFolder=data.id;
-      if (button.hasAttribute('aria-expanded')&&!ctx.collapsedNoteFolders.delete(data.id)) ctx.collapsedNoteFolders.add(data.id);
+      if (button.hasAttribute('aria-expanded')) {
+        writeNotePreference(notePreferenceKey('collapsed',ctx.noteSection,'folder:'+data.id),
+          button.getAttribute('aria-expanded')==='true'?'1':null);
+      }
       render();break;
     case 'folder-new':createFolderEditor();break;
     case 'folder-manage':manageFolder(data.id);break;
@@ -1136,6 +1232,11 @@ async function interact(button) {
 }
 
 document.addEventListener('click',event=>{
+  const summary=event.target.closest('details[data-note-group] > summary');
+  if (summary&&ctx.account) {
+    const group=summary.parentElement;
+    writeNotePreference(notePreferenceKey('collapsed',ctx.noteSection,group.dataset.noteGroup),group.open?'1':null);
+  }
   const button=event.target.closest('[data-act]');
   if (button) void interact(button).catch(error=>notify(error.message));
 });
@@ -1239,15 +1340,42 @@ document.addEventListener('change',event=>{
   }
 });
 
+async function submitNoteEditor(form,keepEditing=false) {
+  const draft=ctx.noteEdit;
+  if (!draft||draft.saving||!form.reportValidity()) return;
+  const focused=form.contains(document.activeElement)?document.activeElement:null;
+  const caret=focused?.matches('input[name=name],textarea')
+    ? {name:focused.name,start:focused.selectionStart,end:focused.selectionEnd,top:focused.scrollTop}
+    : null;
+  const focusedBlock=focused?.matches('textarea')?noteCaret(draft,focused).block:null;
+  draft.saving=true;draft.error='';form.inert=true;
+  let keys;
+  try {keys=await saveNoteEdit(draft,keepEditing);}
+  catch(error){draft.error=error.message;}
+  finally {draft.saving=false;render();}
+  if (!keepEditing||ctx.noteEdit!==draft||!caret) return;
+  const key=keys?.get(focusedBlock);
+  const index=key?draft.blocks.findIndex(block=>block.original?.uid===key):-1;
+  const field=document.getElementById('note-edit-form')?.elements.namedItem(index>=0?'body'+index:caret.name);
+  if (field) {
+    field.focus({preventScroll:true});
+    field.setSelectionRange(caret.start,caret.end);
+    field.scrollTop=caret.top;
+  }
+}
+
 document.addEventListener('submit',async event=>{
   event.preventDefault();
   const form=event.target;
-  if (form.id==='note-edit-form'||form.id==='folder-form') {
-    const documentForm=form.id==='note-edit-form';
-    const draft=documentForm?ctx.noteEdit:ctx.folderDraft;
+  if (form.id==='note-edit-form') {
+    await submitNoteEditor(form);
+    return;
+  }
+  if (form.id==='folder-form') {
+    const draft=ctx.folderDraft;
     if (!draft||draft.saving) return;
     draft.saving=true;draft.error='';form.inert=true;
-    try {await (documentForm?saveNoteEdit(draft):submitFolder(draft));}
+    try {await submitFolder(draft);}
     catch(error){draft.error=error.message;}
     finally {draft.saving=false;render();}
     return;
@@ -1299,6 +1427,22 @@ window.addEventListener('online',()=>void sync());
 window.addEventListener('keydown',event=>{
   if (event.isComposing || !ctx.account || event.defaultPrevented) return;
   const command=event.ctrlKey||event.metaKey;
+  if (command&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='s'&&ctx.noteEdit&&!dialog.open&&!mediaDialog.open) {
+    const form=document.getElementById('note-edit-form');
+    if (form) {
+      event.preventDefault();
+      if (!event.repeat) void submitNoteEditor(form,true);
+      return;
+    }
+  }
+  const divider=event.target.closest?.('.notes-divider');
+  if (divider&&!command&&['ArrowLeft','ArrowRight'].includes(event.key)) {
+    event.preventDefault();
+    noteListWidth=Number(divider.getAttribute('aria-valuenow'))+(event.key==='ArrowLeft'?-20:20);
+    applyNoteListWidth();
+    persistNoteListWidth();
+    return;
+  }
   const miniDay=event.target.closest?.('.mini-day');
   const offset={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[event.key];
   if (miniDay&&offset&&!command&&!event.altKey) {

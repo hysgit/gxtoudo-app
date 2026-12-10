@@ -359,7 +359,7 @@ function notebookTree(ctx,rows,folders) {
   const byFolder=Map.groupBy(rows,row=>known.has(noteParent(row))?noteParent(row):'');
   function branch(uid) {
     return (byParent.get(uid)||[]).map(folder=>{
-      const open=!ctx.collapsedNoteFolders.has(folder.uid);
+      const open=!ctx.noteCollapsed('folder:'+folder.uid);
       const hasChildren=byParent.has(folder.uid)||byFolder.has(folder.uid);
       const key=h(folder.uid), label=h((open?'收起':'展开')+folder.name);
       return `<div class="notebook-branch"><div class="folder-row"><button type="button" class="folder-choice folder-line" draggable="true" data-act="note-folder" data-id="${key}" ${press(ctx.noteFolder===folder.uid)}
@@ -400,7 +400,7 @@ function documentEditor(draft,folders) {
     ${draft.saving?'inert':''}>
     <div class="note-head"><input type="text" name="name" maxlength="100" required aria-label="标题" placeholder="标题" value="${h(draft.title)}">
     <div class="inline-actions">${action('取消','note-edit-cancel',null,'ghost')}
-    <button type="submit" class="button primary" ${draft.saving?'disabled':''}>${draft.saving?'正在保存':'保存'}</button></div></div>
+    <button type="submit" class="button primary" title="快捷保存并继续编辑（Ctrl+S）" ${draft.saving?'disabled':''}>${draft.saving?'正在保存':'保存'}</button></div></div>
     <div class="document-edit-body">
       ${customNotebook(draft.section)?`<label class="inline-folder">保存目录<select name="parent">${folderOptions(folders,draft.parent)}</select></label>`:''}
       ${isDocument?`<div class="document-tools"><div class="segment note-editor-mode" aria-label="Markdown 编辑模式">
@@ -426,14 +426,16 @@ function notesPage(ctx) {
   const years=Map.groupBy([...groups.keys()],month=>month.slice(0,4));
   const entries=selected?noteEntries(ctx.state,selected):[];
   const headings=[];
-  const listMarkup=custom?notebookTree(ctx,rows,folders):docs?[...years].map(([year,months])=>`<details class="note-year" open><summary>${h(year)} 年</summary>${months.map(month=>
-    `<details class="note-month" open><summary>${/^\d{4}-\d\d$/.test(month)?Number(month.slice(5))+' 月':h(month)}</summary>
+  const listMarkup=custom?notebookTree(ctx,rows,folders):docs?[...years].map(([year,months])=>`<details class="note-year" data-note-group="year:${h(year)}" ${ctx.noteCollapsed('year:'+year)?'':'open'}><summary>${h(year)} 年</summary>${months.map(month=>
+    `<details class="note-month" data-note-group="month:${h(month)}" ${ctx.noteCollapsed('month:'+month)?'':'open'}><summary>${/^\d{4}-\d\d$/.test(month)?Number(month.slice(5))+' 月':h(month)}</summary>
     ${groups.get(month).map(row=>noteButton(row,ctx,true)).join('')}</details>`).join('')}</details>`).join(''):
     rows.map(row=>noteButton(row,ctx)).join('');
   return pageHeading('便签','',action(custom?'新建'+sections[ctx.noteSection]:docs?'新建记事本':'新建速记','new','plus','primary'))+
     `<div class="segment note-segments">${Object.entries(sections).map(([section,label])=>`<button data-act="note-section" data-section="${section}" ${press(ctx.noteSection===section)}>${label}</button>`).join('')}</div>
       <div class="notes-grid ${selected?'has-selection':''}"><section id="notes-list" class="content-card notes-list" aria-label="便签标题列表">
       ${listMarkup||empty('notes','暂时没有便签','')}</section>
+      <div class="notes-divider" data-act="note-resize" role="separator" tabindex="0" aria-label="调整左侧目录宽度"
+        aria-orientation="vertical" aria-controls="notes-list" aria-valuemin="188" aria-valuemax="620" aria-valuenow="280"></div>
       <section class="content-card note-content">${ctx.noteEdit?documentEditor(ctx.noteEdit,folders):selected?`<div class="note-head"><div><h2>${h(noteTitle(selected))}</h2>
       ${custom?(noteParent(selected)?`<small>${h(folders.find(folder=>folder.uid===noteParent(selected))?.path||'')}</small>`:''):
         `<small>${h(whenText(utcDate(selected.data.created_at)))}</small>`}</div>
