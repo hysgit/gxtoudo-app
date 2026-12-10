@@ -87,8 +87,8 @@ async function wheel(selector,deltaY) {
     return {x:b.left+b.width/2,y:b.top+Math.min(b.height/2,80)};})()`);
   await call('Input.dispatchMouseEvent',{type:'mouseWheel',...point,deltaX:0,deltaY},sessionId);
 }
-async function screenshot(name,width=1440,height=930) {
-  await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false},sessionId);
+async function screenshot(name,width=1440,height=930,deviceScaleFactor=1) {
+  await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor,mobile:false},sessionId);
   await delay(150);
   const {data}=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false},sessionId);
   await writeFile(join(output,name+'.png'),Buffer.from(data,'base64'));
@@ -284,7 +284,7 @@ try {
   await choose('[data-act=folder-new]');
   await expectPage(`![...document.querySelectorAll('#folder-form select option')].some(option=>option.textContent==='生活 / 旅行 / 随笔')`,'三级目录不可作为上级目录');
   await choose('[data-act=folder-cancel]');
-  await choose('.page-actions [data-act=new]');
+  await choose('.note-top-controls [data-act=new]');
   await expectPage(`document.querySelector('#note-edit-form [name=parent]').selectedOptions[0].textContent==='生活 / 旅行 / 随笔'`,'新日记选中当前目录');
   await set('#note-edit-form [name=name]','小路记录');
   await set('#note-edit-form textarea','日记原地写作');
@@ -314,7 +314,10 @@ try {
   await screenshot('diary');
   await choose('[data-act=note-section][data-section=info]');
   await expectPage(`!document.querySelector('.notes-list').textContent.includes('小路记录')`,'日记目录和信息独立');
-  await choose('.page-actions [data-act=new]');
+  await expectPage(`!document.querySelector('.page-heading h1')&&
+    !!document.querySelector('.topbar-notes .note-segments')&&
+    document.querySelector('.topbar-notes [data-act=new]')?.textContent.includes('新建信息')`,'移除便签大标题并将信息分类和新建按钮放到顶栏');
+  await choose('.note-top-controls [data-act=new]');
   await set('#note-edit-form [name=name]','参考资料');
   await set('#note-edit-form textarea','## 信息记录内容\n#### 子标题\n### 下一节');
   await evaluate('document.querySelector("#note-edit-form textarea").focus()');
@@ -331,10 +334,20 @@ try {
   await choose('#dialog [data-act=note-version]');
   await expectPage(content('#dialog .note-version-body h4','1. 信息记录内容'),'历史版本显示 Markdown 正文');
   await choose('#dialog [data-act=close]');
+  await call('Emulation.setDeviceMetricsOverride',{width:2560,height:1271,deviceScaleFactor:1.5,mobile:false},sessionId);
+  await expectPage(`Math.abs(document.querySelector('.note-content').getBoundingClientRect().bottom-innerHeight)<1`,'信息阅读区域铺到屏幕底边');
+  await delay(4600);
+  await screenshot('note-info-layout',2560,1271,1.5);
+  await choose('.note-head [data-act=edit]');
+  await expectPage(`Math.abs(document.querySelector('.note-content').getBoundingClientRect().bottom-innerHeight)<1&&
+    Math.abs(document.querySelector('.document-surface').getBoundingClientRect().bottom-innerHeight)<20`,'信息编辑区域铺到屏幕底边');
+  await screenshot('note-info-editor',2560,1271,1.5);
+  await choose('[data-act=note-edit-cancel]');
   await choose('[data-act=note-section][data-section=diary]');
   await choose('.note-tile[data-act=select]');
   await choose('.note-head [data-act=edit]');
-  await expectPage(`document.querySelector('.document-surface').getBoundingClientRect().height>=480`,'文档编辑区随屏幕放大');
+  await expectPage(`document.querySelector('.document-surface').getBoundingClientRect().height>=480&&
+    Math.abs(document.querySelector('.note-content').getBoundingClientRect().bottom-innerHeight)<1`,'文档编辑区随屏幕放大并贴到屏幕底边');
   const markdownDraft='# 日记开篇\n## 两列日记\n\n**原地写作**\n\n> 引用一段话\n\n'+
     ['```shell','# 代码注释','```','### 章节细节','# 第二章','## 下节'].join('\n');
   const numberedHeadings=container=>`Array.from(document.querySelector(${JSON.stringify(container)})

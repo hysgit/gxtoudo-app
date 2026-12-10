@@ -19,8 +19,14 @@ const numeric = (row,field) => Number(row.data[field])||0;
 
 function header(ctx) {
   const page=ctx.page, searchable=page!=='ai';
-  return `<header class="topbar">
+  const noteControls=page==='notes'?`<div class="note-top-controls">
+    <div class="segment note-segments" role="group" aria-label="便签分类">${Object.entries(sections).map(([section,label])=>
+      `<button data-act="note-section" data-section="${section}" ${press(ctx.noteSection===section)}>${label}</button>`).join('')}</div>
+    ${action(customNotebook(ctx.noteSection)?'新建'+sections[ctx.noteSection]:ctx.noteSection==='quick'?'新建速记':'新建记事本','new','plus','primary')}
+  </div>`:'';
+  return `<header class="topbar ${page==='notes'?'topbar-notes':''}">
     <div class="breadcrumb"><span class="path-home">工作台</span>${icon('right',13)}<strong>${pages[page]}</strong></div>
+    ${noteControls}
     <div class="top-actions">
       ${searchable?`<label class="searchbar">${icon('search',17)}<input id="search" type="search" value="${h(ctx.query)}"
         placeholder="${page==='notes'?'搜索便签':'搜索当前页'}" aria-label="搜索当前页" autocomplete="off"><kbd>Ctrl K</kbd></label>`:''}
@@ -433,9 +439,7 @@ function notesPage(ctx) {
     `<details class="note-month" data-note-group="month:${h(month)}" ${ctx.noteCollapsed('month:'+month)?'':'open'}><summary>${/^\d{4}-\d\d$/.test(month)?Number(month.slice(5))+' 月':h(month)}</summary>
     ${groups.get(month).map(row=>noteButton(row,ctx,true)).join('')}</details>`).join('')}</details>`).join(''):
     rows.map(row=>noteButton(row,ctx)).join('');
-  return pageHeading('便签','',action(custom?'新建'+sections[ctx.noteSection]:docs?'新建记事本':'新建速记','new','plus','primary'))+
-    `<div class="segment note-segments">${Object.entries(sections).map(([section,label])=>`<button data-act="note-section" data-section="${section}" ${press(ctx.noteSection===section)}>${label}</button>`).join('')}</div>
-      <div class="notes-grid ${selected?'has-selection':''}"><section id="notes-list" class="content-card notes-list" aria-label="便签标题列表">
+  return `<div class="notes-grid ${selected?'has-selection':''}"><section id="notes-list" class="content-card notes-list" aria-label="便签标题列表">
       ${listMarkup||empty('notes','暂时没有便签','')}</section>
       <div class="notes-divider" data-act="note-resize" role="separator" tabindex="0" aria-label="调整左侧目录宽度"
         aria-orientation="vertical" aria-controls="notes-list" aria-valuemin="188" aria-valuemax="620" aria-valuenow="280"></div>
