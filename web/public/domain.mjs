@@ -530,10 +530,9 @@ export function noteSnapshot(state,row) {
     name:noteTitle(row),parent:noteParent(row),
     entries:noteEntries(state,row).map(({data})=>{
       if (data.kind==='text') return {kind:'text',content:data.content??''};
-      const {kind,media_name,client_media_id,media_id}=data;
-      return client_media_id&&!client_media_id.startsWith('remote-')
-        ? {kind,media_name,client_media_id}
-        : {kind,media_name,media_id};
+      const {kind,media_name,client_media_id,media_id,size,sha256,duration_ms}=data;
+      return {kind,media_name,size,sha256,duration_ms,
+        ...(client_media_id&&!client_media_id.startsWith('remote-')?{client_media_id}:{media_id})};
     }),
   });
 }

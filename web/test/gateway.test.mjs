@@ -14,7 +14,7 @@ test('较长便签版本跨同步分段还原，待同步附件标识在上传�
   for (let i=0;i<3;i++) put(state,user,team,T.entry,'text-'+i,{note_id:note.uid,entry_at:i,
     kind:'text',content:'中😀'.repeat(17000)});
   put(state,user,team,T.entry,'image',{note_id:note.uid,entry_at:3,
-    kind:'image',media_name:'图片',client_media_id:'local-photo'});
+    kind:'image',media_name:'图片',client_media_id:'local-photo',size:123,sha256:'a'.repeat(64)});
   const snapshot=noteSnapshot(state,note);
   captureNoteVersion(state,user,note,snapshot,'保存');
   put(state,user,team,T.entry,'image',{media_id:'server-photo'});
@@ -23,6 +23,8 @@ test('较长便签版本跨同步分段还原，待同步附件标识在上传�
   assert.equal(rest.length,0);
   assert.ok(version.data.parts>1);
   assert.equal(noteVersionContents(state,note,version),snapshot);
+  assert.match(snapshot,/"size":123/);
+  assert.match(snapshot,/"sha256":"a{64}"/);
   const missing=Object.keys(state.rows).find(key=>state.rows[key].table===T.noteHistory&&state.rows[key].data.part===1);
   delete state.rows[missing];
   assert.equal(noteVersionContents(state,note,version),null);
