@@ -1,6 +1,6 @@
 import { QrCode } from './qrcodegen.mjs';
 import { icon } from './icons.mjs';
-import { action, attachmentRow, h, markdown, pages, shell, signin } from './view.mjs';
+import { action, attachmentRow, h, markdown, markdownOutline, noteOutlineMarkup, pages, shell, signin } from './view.mjs';
 import { Workspace, addFiles, digest, request, stageFiles } from './api.mjs';
 import { T, addDays, dateKey, clock, utcDate, whenText, billTypes, priorities, repeatNames, reminders,
   get, list, id, put, remove, noteEntries, noteTitle, noteParent, noteFolders, customNotebook, documentSection,
@@ -74,6 +74,14 @@ function applyNoteListWidth() {
   grid.style.setProperty('--notes-list-width',width+'px');
   handle.setAttribute('aria-valuemax',String(maxWidth));
   handle.setAttribute('aria-valuenow',String(width));
+}
+
+function refreshNoteOutline() {
+  const panel=app.querySelector('.note-outline');
+  if (!panel||!ctx.noteEdit) return;
+  const docs=ctx.noteEdit.section!=='quick';
+  const items=docs?markdownOutline(ctx.noteEdit.blocks):[];
+  panel.outerHTML=noteOutlineMarkup(items,docs?'暂无 Markdown 标题':'速记没有 Markdown 大纲');
 }
 
 let noteResize=null;
@@ -1231,6 +1239,23 @@ async function interact(button) {
         render();
       }
       break;
+    case 'note-outline': {
+      const index=Number(data.index);
+      if (ctx.noteEdit&&!ctx.noteEdit.preview) {
+        const block=Number(data.block), line=Number(data.line);
+        const field=document.querySelector(`#note-edit-form textarea[name="body${block}"]`);
+        if (!field) break;
+        const lines=field.value.split('\n'), selectedLine=Math.max(0,Math.min(line,lines.length-1));
+        const offset=lines.slice(0,selectedLine).reduce((sum,value)=>sum+value.length+1,0);
+        field.focus({preventScroll:true});
+        field.setSelectionRange(offset,offset+(lines[selectedLine]?.length||0));
+        field.scrollTop=selectedLine*(parseFloat(getComputedStyle(field).lineHeight)||22);
+      } else {
+        const container=app.querySelector(ctx.noteEdit?'.document-surface':'.document-body');
+        container?.querySelector(`[data-outline-index="${index}"]`)?.scrollIntoView({block:'start',behavior:'smooth'});
+      }
+      break;
+    }
     case 'note-files-clear':
       if (ctx.noteEdit) {
         const draft=ctx.noteEdit;
@@ -1336,7 +1361,10 @@ document.addEventListener('input',event=>{
   else if (control.closest('#note-edit-form')&&ctx.noteEdit) {
     if (control.name==='name') ctx.noteEdit.title=control.value;
     else if (control.name==='parent') ctx.noteEdit.parent=control.value;
-    else if (control.matches('textarea')) ctx.noteEdit.blocks[Number(control.name.slice(4))].content=control.value;
+    else if (control.matches('textarea')) {
+      ctx.noteEdit.blocks[Number(control.name.slice(4))].content=control.value;
+      refreshNoteOutline();
+    }
   } else if (control.closest('#folder-form')&&ctx.folderDraft&&['name','parent'].includes(control.name)) {
     ctx.folderDraft[control.name]=control.value;
   }

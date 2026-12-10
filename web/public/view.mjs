@@ -389,7 +389,7 @@ function notebookTree(ctx,rows,folders) {
     <div class="notebook-tree">${branch('')||'<p>暂无目录或记录</p>'}</div>`;
 }
 
-function documentEditor(draft,folders) {
+function documentEditor(draft,folders,outlineState) {
   const isDocument=draft.section!=='quick';
   const imageCount=draft.blocks.filter(block=>block.file).length;
   const hasImages=draft.blocks.some(block=>block.kind!=='text');
@@ -397,7 +397,7 @@ function documentEditor(draft,folders) {
   const content=draft.blocks.map(({kind,content,original,url},position)=>{
     if (url) return `<div class="document-image-draft"><img src="${h(url)}" alt="待保存图片"></div>`;
     if (kind!=='text') return attachmentRow(original);
-    if (draft.preview) return content?`<div class="markdown note-markdown-preview">${markdown(content,headings)}</div>`:'';
+    if (draft.preview) return content?`<div class="markdown note-markdown-preview">${markdown(content,headings,outlineState)}</div>`:'';
     const rows=Math.min(40,Math.max(1,content.split('\n').length));
     return `<textarea name="body${position}" aria-label="${position?'段落':'正文'}" rows="${rows}"
       maxlength="60000" placeholder="${position?'':'输入 Markdown 正文或粘贴图片…'}">${h(content)}</textarea>`;
@@ -431,10 +431,14 @@ function notesPage(ctx) {
   const docs=ctx.noteSection!=='quick';
   const custom=customNotebook(ctx.noteSection);
   const folders=custom?noteFolders(ctx.state,ctx.team,ctx.noteSection):[];
+  const entries=selected?noteEntries(ctx.state,selected):[];
+  const outlineBlocks=ctx.noteEdit?ctx.noteEdit.blocks:entries.map(entry=>entry.data);
+  const outlineItems=docs?markdownOutline(outlineBlocks):[];
+  const outlineEmpty=ctx.noteEdit||selected?'暂无 Markdown 标题':docs?'选择文档后显示标题大纲':'速记没有 Markdown 大纲';
   const groups=Map.groupBy(rows,row=>whenText(utcDate(row.data.created_at)).slice(0,7) || '日期未知');
   const years=Map.groupBy([...groups.keys()],month=>month.slice(0,4));
-  const entries=selected?noteEntries(ctx.state,selected):[];
   const headings=[];
+  const outlineState={count:0};
   const listMarkup=custom?notebookTree(ctx,rows,folders):docs?[...years].map(([year,months])=>`<details class="note-year" data-note-group="year:${h(year)}" ${ctx.noteCollapsed('year:'+year)?'':'open'}><summary>${h(year)} 年</summary>${months.map(month=>
     `<details class="note-month" data-note-group="month:${h(month)}" ${ctx.noteCollapsed('month:'+month)?'':'open'}><summary>${/^\d{4}-\d\d$/.test(month)?Number(month.slice(5))+' 月':h(month)}</summary>
     ${groups.get(month).map(row=>noteButton(row,ctx,true)).join('')}</details>`).join('')}</details>`).join(''):
@@ -443,7 +447,7 @@ function notesPage(ctx) {
       ${listMarkup||empty('notes','暂时没有便签','')}</section>
       <div class="notes-divider" data-act="note-resize" role="separator" tabindex="0" aria-label="调整左侧目录宽度"
         aria-orientation="vertical" aria-controls="notes-list" aria-valuemin="188" aria-valuemax="620" aria-valuenow="280"></div>
-      <section class="content-card note-content">${ctx.noteEdit?documentEditor(ctx.noteEdit,folders):selected?`<div class="note-head"><div><h2>${h(noteTitle(selected))}</h2>
+      <section class="content-card note-content">${ctx.noteEdit?documentEditor(ctx.noteEdit,folders,outlineState):selected?`<div class="note-head"><div><h2>${h(noteTitle(selected))}</h2>
       ${history?`<small class="note-meta">
         ${noteParent(selected)?`<span>${h(folders.find(folder=>folder.uid===noteParent(selected))?.path||'')}</span>`:''}
         ${createdLabel?`<time datetime="${created.toISOString()}">创建于 ${h(createdLabel)}</time>`:'<span>创建时间未知</span>'}</small>`:
@@ -452,17 +456,51 @@ function notesPage(ctx) {
       <div id="note-messages" class="${docs?'document-body':'messages'}">
         ${entries.map(entry=>`<div class="note-entry ${entry.data.kind==='text'?'note-text':''}">
           ${docs?'':`<time>${h(whenText(Number(entry.data.entry_at)))}</time>`}
-          ${entry.data.kind==='text'?(docs?`<div class="markdown">${markdown(entry.data.content,headings)}</div>`:`<p>${h(entry.data.content)}</p>`):attachmentRow(entry)}
+          ${entry.data.kind==='text'?(docs?`<div class="markdown">${markdown(entry.data.content,headings,outlineState)}</div>`:`<p>${h(entry.data.content)}</p>`):attachmentRow(entry)}
           ${!docs&&entry.uid?`<button class="icon-button entry-remove" data-act="remove-entry" data-id="${h(entry.uid)}" title="删除这一条" aria-label="删除这一条">${icon('close',15)}</button>`:''}</div>`).join('')}
       </div>
       ${docs?'':`<form id="note-send" class="composer"><textarea name="text" rows="2" maxlength="60000" placeholder="写下这一刻…" aria-label="速记内容">${h(ctx.noteDraft)}</textarea>
         <div class="composer-tools"><label class="small-action">${icon('image',17)}图片或音频<input type="file" id="note-files" multiple accept="image/*,audio/*"></label>
         ${action(ctx.recording?'停止录音':'录音','record','mic','ghost')}${ctx.canDictate?action('语音输入','dictate-note','mic','ghost'):''}
         <button class="button primary push-right" type="submit">${icon('send',16)}发送</button></div></form>`}`:
-        empty('notes','打开一条便签','从左侧选择，或创建一条新的记录。')}</section></div>`;
+        empty('notes','打开一条便签','从左侧选择，或创建一条新的记录。')}</section>${noteOutlineMarkup(outlineItems,outlineEmpty)}</div>`;
 }
 
-export function markdown(text,headings) {
+export function markdownOutline(blocks) {
+  const items=[], stack=[];
+  for (let blockIndex=0;blockIndex<(blocks||[]).length;blockIndex++) {
+    const block=blocks[blockIndex];
+    if (block.kind!=='text') continue;
+    let inCode=false;
+    const lines=String(block.content||'').replaceAll('\r','').split('\n');
+    for (let lineIndex=0;lineIndex<lines.length;lineIndex++) {
+      const line=lines[lineIndex];
+      if (line.startsWith('```')) {inCode=!inCode;continue;}
+      if (inCode) continue;
+      const match=/^(#+) (.*)$/.exec(line);
+      if (!match) continue;
+      const level=match[1].length;
+      let previous=0;
+      while (stack.at(-1)?.level>=level) previous=stack.pop().number;
+      stack.push({level,number:previous+1});
+      const number=stack.map(item=>item.number).join('.');
+      items.push({index:items.length,level,block:blockIndex,line:lineIndex,
+        number:stack.length===1?number+'.':number,title:match[2]});
+    }
+  }
+  return items;
+}
+
+export function noteOutlineMarkup(items,emptyText='暂无 Markdown 标题') {
+  return `<aside class="note-outline" aria-label="Markdown 大纲"><div class="note-outline-heading">大纲</div>
+    ${items.length?`<nav class="note-outline-list" aria-label="Markdown 标题">${items.map(item=>
+      `<button type="button" class="note-outline-item" data-act="note-outline" data-index="${item.index}" data-block="${item.block}" data-line="${item.line}"
+        aria-label="${h('跳转到 '+item.title)}" title="${h(item.title)}" style="padding-left:${10+Math.min(5,item.level-1)*14}px">
+        <span class="note-outline-number">${h(item.number)}</span><span class="note-outline-title">${h(item.title)}</span></button>`).join('')}</nav>`:
+      `<p class="note-outline-empty">${h(emptyText)}</p>`}</aside>`;
+}
+
+export function markdown(text,headings,outlineState) {
   const format = value => h(value).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>')
     .replace(/\*([^*]+)\*/g,'<em>$1</em>').replace(/~~([^~]+)~~/g,'<del>$1</del>');
   const inline = value => value.split(/(`[^`]+`|\[[^\]\n]+\]\([^\s()]+\))/g).map(part=>{
@@ -484,6 +522,8 @@ export function markdown(text,headings) {
       output.push('<pre><code>'+h(block.join('\n'))+'</code></pre>');
     } else if (/^#{1,6} /.test(line)) {
       const match=/^(#+) (.*)$/.exec(line), size=Math.min(5,match[1].length+2);
+      const outlineIndex=outlineState?outlineState.count++:null;
+      const outlineAttribute=outlineState?` data-outline-index="${outlineIndex}"`:'';
       let prefix='';
       if (headings) {
         const level=match[1].length;
@@ -493,7 +533,7 @@ export function markdown(text,headings) {
         const number=headings.map(heading=>heading.number).join('.');
         prefix=headings.length===1?number+'. ':number+' ';
       }
-      output.push(`<h${size}>${prefix}${inline(match[2])}</h${size}>`);
+      output.push(`<h${size}${outlineAttribute}>${prefix}${inline(match[2])}</h${size}>`);
     } else if (line.includes('|') && /^\s*\|?\s*:?-{3,}/.test(lines[i+1]||'')) {
       const cells=value=>value.trim().replace(/^\||\|$/g,'').split('|').map(cell=>inline(cell.trim()));
       const header=cells(line), body=[];

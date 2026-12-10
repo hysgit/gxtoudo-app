@@ -340,11 +340,26 @@ try {
   await choose('[data-act=note-section][data-section=info]');
   await choose(`[data-id="${infoId}"]`);
   await expectPage(content('.document-body','信息记录内容'),'重载后显示已保存的信息正文');
+  await expectPage(`document.querySelectorAll('.note-outline-item').length===3&&
+    document.querySelector('.note-outline-item[data-index="0"]')?.textContent.includes('信息记录内容')&&
+    document.querySelector('.note-outline-item[data-index="1"] .note-outline-number')?.textContent==='1.1'&&
+    document.querySelector('.note-outline-item[data-index="1"] .note-outline-title')?.textContent==='子标题'&&
+    document.querySelector('.note-outline-item[data-index="2"] .note-outline-number')?.textContent==='1.2'`,'右侧大纲按 Markdown 标题层级显示');
+  await choose('.note-outline-item[data-index="1"]');
+  await expectPage("!!document.querySelector('.document-body [data-outline-index=\"1\"]')",'阅读大纲可定位正文标题');
   await call('Emulation.setDeviceMetricsOverride',{width:2560,height:1271,deviceScaleFactor:1.5,mobile:false},sessionId);
   await expectPage(`Math.abs(document.querySelector('.note-content').getBoundingClientRect().bottom-innerHeight)<1`,'信息阅读区域铺到屏幕底边');
   await evaluate("document.querySelector('#toast').replaceChildren()");
   await screenshot('note-info-layout',2560,1271,1.5);
   await choose('.note-head [data-act=edit]');
+  const savedMarkdown=await evaluate('document.querySelector("#note-edit-form textarea").value');
+  await set('#note-edit-form textarea','# 大纲实时更新\n## 二级标题');
+  await expectPage(`document.querySelectorAll('.note-outline-item').length===2&&
+    document.querySelector('.note-outline-item[data-index="0"]')?.textContent.includes('大纲实时更新')`,'编辑时实时更新大纲');
+  await choose('.note-outline-item[data-index="1"]');
+  await expectPage(`document.activeElement?.name==='body0'&&
+    document.activeElement.selectionStart===document.activeElement.value.indexOf('##')`,'编辑大纲可定位到对应 Markdown 行');
+  await set('#note-edit-form textarea',savedMarkdown);
   await expectPage(`Math.abs(document.querySelector('.note-content').getBoundingClientRect().bottom-innerHeight)<1&&
     Math.abs(document.querySelector('.document-surface').getBoundingClientRect().bottom-innerHeight)<20`,'信息编辑区域铺到屏幕底边');
   await screenshot('note-info-editor',2560,1271,1.5);
