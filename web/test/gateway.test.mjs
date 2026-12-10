@@ -4,8 +4,29 @@ import { createHash } from 'node:crypto';
 import { createWebServer } from '../server.mjs';
 import { fixture, listen } from './fixture.mjs';
 import { T, amount, decimal, applyPage, get, put, saveTask, taskViews, taskSnapshot, toggleTask, restoreTaskChecks,
-  creditCardEntries, creditCardPeriod, creditCardAmounts, saveNoteFolder, deleteNoteFolder, noteFolders, noteParent } from '../public/domain.mjs';
+  creditCardEntries, creditCardPeriod, creditCardAmounts, saveNoteFolder, deleteNoteFolder, noteFolders, noteParent,
+  captureNoteVersion, noteSnapshot, noteVersions, noteVersionContents } from '../public/domain.mjs';
 import { markdown } from '../public/view.mjs';
+
+test('较长便签版本跨同步分段还原，待同步附件标识在上传前后保持一致',()=>{
+  const state={rows:{}}, team=71, user=42;
+  const note=put(state,user,team,T.note,'history-test',{name:'长文',notebook_section:'info',conversation_version:1});
+  for (let i=0;i<3;i++) put(state,user,team,T.entry,'text-'+i,{note_id:note.uid,entry_at:i,
+    kind:'text',content:'中😀'.repeat(17000)});
+  put(state,user,team,T.entry,'image',{note_id:note.uid,entry_at:3,
+    kind:'image',media_name:'图片',client_media_id:'local-photo'});
+  const snapshot=noteSnapshot(state,note);
+  captureNoteVersion(state,user,note,snapshot,'保存');
+  put(state,user,team,T.entry,'image',{media_id:'server-photo'});
+  captureNoteVersion(state,user,note,noteSnapshot(state,note),'保存');
+  const [version,...rest]=noteVersions(state,note);
+  assert.equal(rest.length,0);
+  assert.ok(version.data.parts>1);
+  assert.equal(noteVersionContents(state,note,version),snapshot);
+  const missing=Object.keys(state.rows).find(key=>state.rows[key].table===T.noteHistory&&state.rows[key].data.part===1);
+  delete state.rows[missing];
+  assert.equal(noteVersionContents(state,note,version),null);
+});
 
 test('扫码会话由网页代理持有，同源请求可同步并读取附件', async t=>{
   const upstream=fixture();

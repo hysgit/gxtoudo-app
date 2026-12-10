@@ -293,6 +293,8 @@ kbd { border:1px solid #e3e3ef; border-radius:5px; padding:1px 4px; font:11px/1.
 .folder-form .inline-actions { justify-content:flex-end; }
 .folder-form .error-text { padding:0; }
 .note-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; padding:16px 18px; border-bottom:1px solid var(--line); }
+.note-meta { display:flex; flex-wrap:wrap; align-items:center; gap:3px 12px; overflow-wrap:anywhere; }
+.note-meta time { white-space:nowrap; }
 .note-editor .note-head { align-items:center; }
 .note-editor .note-head > input { width:100%; min-width:0; padding:6px 8px; border:1px solid var(--line); border-radius:8px;
   font-size:20px; font-weight:670; background:#fbfbfe; }
@@ -415,6 +417,8 @@ input[type="checkbox"] { accent-color:var(--primary); }.form-grid details { grid
 .versions { display:grid; gap:7px; }.version-row { display:flex; overflow-wrap:anywhere; justify-content:space-between; align-items:center; gap:10px;
   padding:7px; border:1px solid var(--line); border-radius:8px; font-size:13px; }
 .version-row small { color:var(--muted); }.media-display { min-height:50px; display:grid; place-items:center; }
+.note-version-meta { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:center; color:var(--muted); }
+.note-version-body { display:grid; gap:10px; padding-top:12px; overflow-wrap:anywhere; }
 #toast { position:fixed; right:20px; bottom:20px; z-index:5; padding:10px 13px; border-radius:9px; color:#fff; background:#30295b;
   box-shadow:0 8px 20px #2b254b2a; font-size:13px; max-width:min(420px,calc(100vw - 40px)); }
 #toast:empty { display:none; }

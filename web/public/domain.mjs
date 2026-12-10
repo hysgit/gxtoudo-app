@@ -1,5 +1,5 @@
 export const T = Object.freeze({ note:49, entry:50, bill:51, billFile:52, option:53, taskFile:54,
-  taskHistory:55, billHistory:56, tag:59, place:69, check:76, alarm:77, repeat:78, schedule:79,
+  taskHistory:55, billHistory:56, noteHistory:57, tag:59, place:69, check:76, alarm:77, repeat:78, schedule:79,
   subcheck:83, taskTag:84, detail:86, subtask:87, assignee:88, task:89 });
 const known = new Set([...Object.values(T), 98, 99]);
 export const fileParent = { [T.entry]:T.note, [T.billFile]:T.bill, [T.taskFile]:T.task };
@@ -91,9 +91,10 @@ export function applyPage(state, sent, reply) {
   }
 }
 
-export function pendingRows(state) {
+export function pendingRows(state,{noteVersions=true}={}) {
   const active = new Set(state.spaces.map(space => Number(space.id)));
   const changes = Object.values(state.rows).filter(row => row.pending && active.has(row.team) &&
+    (noteVersions || row.table !== T.noteHistory) &&
     (row.removed || !fileParent[row.table] || row.data.kind === 'text' || row.data.media_id))
     .sort((a,b) => a.edited-b.edited || a.table-b.table);
   const batch = [];
@@ -520,4 +521,46 @@ export function noteEntries(state, row) {
     } catch { /* Older records can contain missing attachment metadata. */ }
   }
   return entries.sort((a,b)=>Number(a.data.entry_at)-Number(b.data.entry_at) || String(a.uid).localeCompare(String(b.uid)));
+}
+
+export const hasNoteHistory = section => ['core','diary','info'].includes(section);
+
+export function noteSnapshot(state,row) {
+  return JSON.stringify({
+    name:noteTitle(row),parent:noteParent(row),
+    entries:noteEntries(state,row).map(({data})=>{
+      if (data.kind==='text') return {kind:'text',content:data.content??''};
+      const {kind,media_name,client_media_id,media_id}=data;
+      return client_media_id&&!client_media_id.startsWith('remote-')
+        ? {kind,media_name,client_media_id}
+        : {kind,media_name,media_id};
+    }),
+  });
+}
+
+export const noteVersions = (state,row) => related(state,row,T.noteHistory,'parent_id')
+  .filter(version=>Number(version.data.part)===0)
+  .sort((a,b)=>Number(b.data.version_at)-Number(a.data.version_at)||b.uid.localeCompare(a.uid));
+
+export function noteVersionContents(state,row,version) {
+  const parts=related(state,row,T.noteHistory,'parent_id')
+    .filter(part=>part.data.version_id===version.uid)
+    .sort((a,b)=>Number(a.data.part)-Number(b.data.part));
+  if (parts.length!==Number(version.data.parts)||parts.some((part,index)=>Number(part.data.part)!==index)) return null;
+  return parts.map(part=>JSON.parse(part.data.snapshot).text).join('');
+}
+
+export function captureNoteVersion(state,user,row,snapshot,action,time=Date.now()) {
+  const previous=noteVersions(state,row)[0];
+  if (previous&&noteVersionContents(state,row,previous)===snapshot) return;
+  const version=id(T.noteHistory);
+  const versionAt=Math.max(time,(Number(previous?.data.version_at)||0)+1);
+  // Split large documents into independently synced rows within the snapshot field limit.
+  const size=96000, parts=Math.ceil(snapshot.length/size);
+  for (let part=0;part<parts;part++) {
+    put(state,user,row.team,T.noteHistory,part===0?version:id(T.noteHistory),{
+      parent_id:row.uid,version_id:version,part,parts,version_at:versionAt,action,
+      snapshot:JSON.stringify({text:snapshot.slice(part*size,(part+1)*size)}),
+    });
+  }
 }

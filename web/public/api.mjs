@@ -66,6 +66,10 @@ export class Workspace {
   async initialize() {
     this.install(await change(this.scope, state => {
       if (!state.spaces.length) state.spaces=this.account.spaces;
+      if (!state.cursors.note_versions) {
+        for (const key of Object.keys(state.cursors)) if (/^t\d+$/.test(key)) delete state.cursors[key];
+        state.cursors.note_versions=1;
+      }
     }));
   }
 
@@ -98,6 +102,7 @@ export class Workspace {
       state.spaces=[personal,...teams.filter(space=>Number(space.type)!==1 && Number(space.id)>0)];
     });
     const failed = new Set();
+    let noteVersions=false;
     for (let page=0;page<250 && this.active;page++) {
       const snapshot=await read(this.scope);
       const active=new Set(snapshot.spaces.map(space=>Number(space.id)));
@@ -127,14 +132,15 @@ export class Workspace {
         }
       }
       const current=await read(this.scope);
-      const batch=pendingRows(current);
+      const batch=pendingRows(current,{noteVersions});
       const reply=await request('sync',{
         entropy:Object.fromEntries([...active].map(team=>['t'+team,current.cursors['t'+team]||0])),
-        record_versions:1,bill_currency:1,card_statement_options:1,_data:batch.map(change=>change.payload),
+        record_versions:1,note_versions:1,bill_currency:1,card_statement_options:1,_data:batch.map(change=>change.payload),
       });
       if (!this.active) return;
+      noteVersions=Number(reply.note_versions)===1;
       await this.edit(state=>applyPage(state,batch.map(change=>change.row),reply));
-      if (!reply.down_extra.some(marker=>Number(marker.remain)>0) && !pendingRows(this.state).length) {
+      if (!reply.down_extra.some(marker=>Number(marker.remain)>0) && !pendingRows(this.state,{noteVersions}).length) {
         const waiting=Object.values(this.state.rows).some(row=>row.pending && !row.removed && active.has(row.team) &&
           fileParent[row.table] && row.data.kind!=='text' && !row.data.media_id && !failed.has(row.uid));
         if (waiting && batch.length) continue;
@@ -149,8 +155,10 @@ export class Workspace {
     const key=row.data.client_media_id || ('remote-' + row.data.media_id);
     const local=await getFile(this.scope,key);
     if (local) return local;
-    if (!row.data.media_id) throw new Error('附件还在等待同步');
-    const { blob,type }=await request('files/read',{ id:row.data.media_id });
+    const ref=row.data.media_id?{id:row.data.media_id}:
+      row.history&&row.data.client_media_id?{client_id:row.data.client_media_id}:null;
+    if (!ref) throw new Error('附件还在等待同步');
+    const { blob,type }=await request('files/read',ref);
     if (!(blob instanceof Blob)) throw new Error('未能读取附件');
     if (Number(row.data.size)>0 && blob.size!==Number(row.data.size)) throw new Error('附件大小校验失败');
     if (row.data.sha256 && await digest(blob)!==row.data.sha256) throw new Error('附件完整性校验失败');

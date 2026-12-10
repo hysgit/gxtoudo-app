@@ -325,6 +325,12 @@ try {
   await choose('[data-act=note-edit-cancel]');
   await expectPage(`Array.from(document.querySelectorAll('.document-body :is(h4,h5)'),heading=>heading.textContent)
     .join('|')==='1. 信息记录内容|1.1 子标题|1.2 下一节'`,'标题缺级时按实际章节连续编号');
+  await expectPage(content('.note-meta time','创建于'),'信息文档标题区显示创建时间');
+  await choose('.note-head [data-act=versions]');
+  await expectPage('document.querySelectorAll("#dialog .version-row").length===1','新建信息记录初始版本');
+  await choose('#dialog [data-act=note-version]');
+  await expectPage(content('#dialog .note-version-body h4','1. 信息记录内容'),'历史版本显示 Markdown 正文');
+  await choose('#dialog [data-act=close]');
   await choose('[data-act=note-section][data-section=diary]');
   await choose('.note-tile[data-act=select]');
   await choose('.note-head [data-act=edit]');
@@ -413,6 +419,18 @@ try {
       !!four.querySelector('img')&&!!five.querySelector('blockquote')&&!!six.querySelector('img');
   })()`,'保存后保持两张新图、文字和早前附件的相对顺序');
   await expectPage(numberedHeadings('.document-body'),'保存后的标题跨图片连续编号');
+  await choose('.note-head [data-act=versions]');
+  await expectPage(String.raw`document.querySelectorAll('#dialog .version-row').length===3 &&
+    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(document.querySelector('#dialog .version-row strong').textContent)`,
+    '日记每次有效修改记录版本时间，连续保存未改内容没有重复版本');
+  await choose('#dialog .version-row:first-child [data-act=note-version]');
+  await expectPage(`document.querySelectorAll('#dialog .note-version-body .attachment-card img').length===3`,
+    '历史版本保留图文及附件顺序');
+  await screenshot('note-version-history');
+  await choose('#dialog .note-version-meta [data-act=versions]');
+  await choose('#dialog .version-row:last-child [data-act=note-version]');
+  await expectPage(content('#dialog .note-version-body','日记原地写作'),'旧版本保留修改前正文');
+  await choose('#dialog [data-act=close]');
   await choose('.note-head [data-act=edit]');
   await expectPage(`(() => {
     const blocks=document.querySelector('.document-surface').children;
@@ -441,7 +459,7 @@ try {
   await choose('[aria-label="管理目录 旅途笔记"]');
   await set('#modal-form [name=parent]','');
   await submit('#modal-form');
-  await expectPage('document.querySelector(".note-head small")?.textContent==="旅途笔记"','从管理面板移动至根目录');
+  await expectPage('document.querySelector(".note-meta span")?.textContent==="旅途笔记"','从管理面板移动至根目录');
   await choose('[aria-label="管理目录 归档目录"]');
   await choose('#modal-form [data-act=folder-delete]');
   await submit('#modal-form');
@@ -542,6 +560,9 @@ try {
     backend.seed(T.note,'49-view-month-'+month,{name:'按月分类测试',notebook_section:'essence',
       created_at:'2024-'+month+'-15T12:00:00.000Z'});
   }
+  backend.seed(T.note,'49-core-history',{name:'旧版内核',title:'旧版内核',notebook_section:'core',
+    conversation_version:1,created_at:'2024-03-15T12:00:00.000Z'});
+  backend.seed(T.entry,'50-core-history',{note_id:'49-core-history',kind:'text',content:'旧版内核原文',entry_at:Date.now()});
   await goto('notes');
   await choose('[data-act=sync]');
   await choose('[data-act=note-section][data-section=info]');
@@ -595,6 +616,23 @@ try {
   await screenshot('notes-resized-narrow',390,844);
   await expectPage(`!document.querySelector('.notes-divider').offsetWidth&&
     document.documentElement.scrollWidth<=innerWidth`,'窄屏纵向布局隐藏分界线');
+  await choose('[data-act=note-section][data-section=core]');
+  await choose('[data-id="49-core-history"]');
+  await expectPage('document.querySelector(".note-meta time")?.dateTime==="2024-03-15T12:00:00.000Z"','内核显示原始创建时间');
+  await choose('.note-head [data-act=edit]');
+  await set('#note-edit-form textarea','内核更新后的正文');
+  await submit('#note-edit-form');
+  await expectPage(content('.document-body','内核更新后的正文'),'旧内核首次修改保存');
+  await choose('.note-head [data-act=versions]');
+  await expectPage('document.querySelectorAll("#dialog .version-row").length===2','旧文档首次保存保留修改前后两个版本');
+  await choose('#dialog .version-row:last-child [data-act=note-version]');
+  await expectPage(content('#dialog .note-version-body','旧版内核原文'),'旧文档基线可完整查看');
+  await choose('#dialog [data-act=close]');
+  await choose('[data-act=sync]');
+  await expectPage('document.querySelector("#sync-status")?.textContent==="已同步"','文档版本已同步');
+  const syncedCore=[...backend.records.values()].filter(row=>row.table_id===T.noteHistory&&row.data.parent_id==='49-core-history');
+  assert.equal(syncedCore.length,2);
+  assert.ok(syncedCore.some(row=>JSON.parse(row.data.snapshot).text.includes('旧版内核原文')));
   assert.deepEqual(errors,[]);
   console.log('Chromium 通过信用卡账单、同步、便签 Markdown、两列年历、四象限和原有业务验收。');
 } finally {

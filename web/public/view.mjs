@@ -1,6 +1,6 @@
 import { icon } from './icons.mjs';
 import { T, addDays, dateKey, dayText, clock, utcDate, whenText, amount, money, currency, include, repeatKind,
-  priorities, billTypes, list, noteTitle, noteSection, noteEntries, noteFolders, noteParent, customNotebook, isNoteFolder,
+  priorities, billTypes, list, noteTitle, noteSection, noteEntries, noteFolders, noteParent, customNotebook, isNoteFolder, hasNoteHistory,
   taskViews, filesOf, creditCardEntries, creditCardPeriod, creditCardAmounts } from './domain.mjs';
 
 export const h = input => String(input ?? '').replace(/[&<>"']/g, c=>({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -419,6 +419,9 @@ function documentEditor(draft,folders) {
 function notesPage(ctx) {
   const rows=noteRows(ctx);
   const selected=rows.find(row=>row.uid===ctx.selected);
+  const history=hasNoteHistory(ctx.noteSection);
+  const created=selected?utcDate(selected.data.created_at):null;
+  const createdLabel=whenText(created);
   const docs=ctx.noteSection!=='quick';
   const custom=customNotebook(ctx.noteSection);
   const folders=custom?noteFolders(ctx.state,ctx.team,ctx.noteSection):[];
@@ -437,9 +440,11 @@ function notesPage(ctx) {
       <div class="notes-divider" data-act="note-resize" role="separator" tabindex="0" aria-label="调整左侧目录宽度"
         aria-orientation="vertical" aria-controls="notes-list" aria-valuemin="188" aria-valuemax="620" aria-valuenow="280"></div>
       <section class="content-card note-content">${ctx.noteEdit?documentEditor(ctx.noteEdit,folders):selected?`<div class="note-head"><div><h2>${h(noteTitle(selected))}</h2>
-      ${custom?(noteParent(selected)?`<small>${h(folders.find(folder=>folder.uid===noteParent(selected))?.path||'')}</small>`:''):
-        `<small>${h(whenText(utcDate(selected.data.created_at)))}</small>`}</div>
-      <div class="inline-actions">${tile(docs?'编辑文档':'修改标题','edit','edit')}${tile('删除便签','delete','trash')}</div></div>
+      ${history?`<small class="note-meta">
+        ${noteParent(selected)?`<span>${h(folders.find(folder=>folder.uid===noteParent(selected))?.path||'')}</span>`:''}
+        ${createdLabel?`<time datetime="${created.toISOString()}">创建于 ${h(createdLabel)}</time>`:'<span>创建时间未知</span>'}</small>`:
+        `<small>${h(createdLabel)}</small>`}</div>
+      <div class="inline-actions">${history?action('历史版本','versions','history','ghost'):''}${tile(docs?'编辑文档':'修改标题','edit','edit')}${tile('删除便签','delete','trash')}</div></div>
       <div id="note-messages" class="${docs?'document-body':'messages'}">
         ${entries.map(entry=>`<div class="note-entry ${entry.data.kind==='text'?'note-text':''}">
           ${docs?'':`<time>${h(whenText(Number(entry.data.entry_at)))}</time>`}

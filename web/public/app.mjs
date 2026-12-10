@@ -1,10 +1,11 @@
 import { QrCode } from './qrcodegen.mjs';
 import { icon } from './icons.mjs';
-import { action, attachmentRow, h, pages, shell, signin } from './view.mjs';
+import { action, attachmentRow, h, markdown, pages, shell, signin } from './view.mjs';
 import { Workspace, addFiles, digest, request, stageFiles } from './api.mjs';
-import { T, addDays, dateKey, clock, whenText, billTypes, priorities, repeatNames, reminders,
+import { T, addDays, dateKey, clock, utcDate, whenText, billTypes, priorities, repeatNames, reminders,
   get, list, id, put, remove, noteEntries, noteTitle, noteParent, noteFolders, customNotebook, documentSection,
-  saveNoteFolder, noteFolderTargets, deleteNoteFolder,
+  saveNoteFolder, noteFolderTargets, deleteNoteFolder, hasNoteHistory, noteVersions,
+  noteSnapshot, captureNoteVersion, noteVersionContents,
   filesOf, saveTask, taskSnapshot,
   toggleTask, restoreTaskChecks, saveBill, billSnapshot, versions, captureVersion, cardMovement, cardStatementField } from './domain.mjs';
 
@@ -24,7 +25,7 @@ const ctx={
   status:'正在同步', syncFailed:false,
 };
 let workspace, qrController, qrTimer, syncTimer, toastTimer, aiTimer, formHandler;
-let noteRecorder, previewObserver, dialogPreviewObserver, editorRecord;
+let noteRecorder, previewObserver, dialogPreviewObserver, editorRecord, historyFiles;
 let login={ loading:true, message:'正在获取登录二维码…' };
 let composing=false;
 const media=new Map();
@@ -315,6 +316,7 @@ function refreshCardOption(form) {
 
 function openDialog(title,body,handler=null,submitLabel='保存') {
   editorRecord=null;
+  historyFiles=null;
   dialogPreviewObserver?.disconnect();
   formHandler=handler;
   dialog.innerHTML=`<div class="dialog-head"><h2 id="dialog-title">${h(title)}</h2>
@@ -573,6 +575,10 @@ async function saveNoteEdit(draft,keepEditing=false) {
   await edit(state=>{
     const latest=get(state,team,T.note,uid);
     if (existing&&(!latest||latest.removed)) throw new Error('便签已删除');
+    const before=latest&&hasNoteHistory(section)?noteSnapshot(state,latest):null;
+    const beforeTime=before?noteEntries(state,latest).reduce((time,entry)=>
+      Math.max(time,utcDate(entry.data.updated_at).getTime()||0),
+      utcDate(latest.data.updated_at||latest.data.created_at).getTime()||0):0;
     if (latest&&staged.length) {
       const order=rows=>rows.map(row=>[row.uid||row.legacy,Number(row.data.entry_at)]);
       if (JSON.stringify(order(noteEntries(state,latest)))!==JSON.stringify(order(entries))) {
@@ -598,6 +604,13 @@ async function saveNoteEdit(draft,keepEditing=false) {
     }
     saved=put(state,account.id,team,T.note,uid,patch);
     if (section!=='quick') savedKeys=saveDocumentBlocks(state,account,saved,draft,staged,migration);
+    if (hasNoteHistory(section)) {
+      const after=noteSnapshot(state,saved);
+      if (before!==after) {
+        if (before) captureNoteVersion(state,account.id,saved,before,'修改前',beforeTime||Date.now());
+        captureNoteVersion(state,account.id,saved,after,latest?'保存':'创建');
+      }
+    }
     if (keepEditing) savedEntries=noteEntries(state,saved);
   },staged);
   if (local!==workspace) return;
@@ -720,6 +733,14 @@ function confirmAction(title,text,button,handler) {
 
 function showVersions(row) {
   if (!row) return;
+  if (row.table===T.note) {
+    const items=noteVersions(ctx.state,row);
+    openDialog('历史版本',items.length?`<div class="versions">${items.map(item=>
+      `<div class="version-row"><div><strong>${historyTime(item)}</strong><br><small>${h(item.data.action)}</small></div>
+      <button type="button" class="button secondary" data-act="note-version" data-id="${h(item.uid)}">查看</button></div>`
+    ).join('')}</div>`:'<p>暂无历史版本。保存修改后会记录版本。</p>');
+    return;
+  }
   const items=versions(ctx.state,row);
   openDialog('历史版本',items.length?`<div class="versions">${items.map(item=>{
     let snapshot;
@@ -728,6 +749,35 @@ function showVersions(row) {
       <small>${h(whenText(Number(item.data.version_at)))} · ${h(item.data.action)}</small></div>
       <button class="button secondary" data-act="restore-version" data-record="${h(row.uid)}" data-id="${h(item.uid)}" ${snapshot?'':'disabled'}>还原</button></div>`;
   }).join('')}</div>`:'<p>暂无历史版本。</p>');
+}
+
+function historyTime(version) {
+  const at=new Date(Number(version.data.version_at));
+  return h(whenText(at)+':'+String(at.getSeconds()).padStart(2,'0'));
+}
+
+function showNoteVersion(row,id) {
+  if (!row||row.table!==T.note) return;
+  const version=noteVersions(ctx.state,row).find(item=>item.uid===id);
+  if (!version) return;
+  const back=action('返回历史版本','versions','left','ghost');
+  let snapshot;
+  try { snapshot=JSON.parse(noteVersionContents(ctx.state,row,version)); } catch {}
+  if (!Array.isArray(snapshot?.entries)) {
+    openDialog('历史版本',back+'<p>这个版本尚未完整同步，请同步后再查看。</p>');
+    return;
+  }
+  const headings=[], files=[];
+  const body=snapshot.entries.map((data,index)=>{
+    if (data.kind==='text') return `<div class="markdown">${markdown(data.content,headings)}</div>`;
+    const file={team:row.team,uid:version.uid+'-'+index,data,history:true};
+    files.push(file);
+    return attachmentRow(file);
+  }).join('');
+  openDialog(snapshot.name||'历史版本',`<div class="note-version-meta">${back}<small>${historyTime(version)}</small></div>
+    <div class="note-version-body">${body||'<p>此版本无正文。</p>'}</div>`);
+  historyFiles=files;
+  dialogPreviewObserver=observePreviews(dialog,row,files);
 }
 
 async function restoreVersion(row, versionID) {
@@ -778,8 +828,7 @@ function schedulePreviews() {
   const row=record();
   if (row) previewObserver=observePreviews(app,row);
 }
-function observePreviews(root,parent) {
-  const files=recordFiles(parent);
+function observePreviews(root,parent,files=recordFiles(parent)) {
   const observer=new IntersectionObserver(entries=>{
     for (const entry of entries) if (entry.isIntersecting) {
       observer.unobserve(entry.target);
@@ -854,8 +903,9 @@ function recordFiles(row) {
 
 async function openMedia(button) {
   const row=dialog.contains(button)?editorRecord:record(), local=workspace;
-  if (!row || !local) return;
-  const file=recordFiles(row).find(item=>(item.uid||item.legacy)===button.dataset.id);
+  if (!local) return;
+  const files=(dialog.contains(button)?historyFiles:null)??(row?recordFiles(row):[]);
+  const file=files.find(item=>(item.uid||item.legacy)===button.dataset.id);
   if (!file) return;
   await showMedia(file.data.media_name||'附件',async()=>local.file(file));
 }
@@ -1207,6 +1257,7 @@ async function interact(button) {
     case 'dictate-note':dictate('note');break;
     case 'dictate-ai':dictate('ai');break;
     case 'versions':showVersions(record());break;
+    case 'note-version':showNoteVersion(record(),data.id);break;
     case 'restore-version':await restoreVersion(record(data.record),data.id);break;
     case 'restore': {
       const row=record(data.id,Number(data.table));
@@ -1401,6 +1452,7 @@ document.addEventListener('submit',async event=>{
 dialog.addEventListener('close',()=>{
   if (dialog.open) return;
   editorRecord=null;
+  historyFiles=null;
   dialogPreviewObserver?.disconnect();
   formHandler=null;
 });

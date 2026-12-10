@@ -88,7 +88,7 @@ export function fixture({ autoApprove=false }={}) {
           accepted.push({uid:data.uid,status:0,entropy:revision});
         }
         const down=[...records.values()].filter(row=>row.sync_entropy>(value.entropy['t'+row.data.team_id]||0));
-        send({data:accepted,down,down_extra:spaces.map(space=>({team_id:space.id,entropy:revision,remain:0}))});
+        send({data:accepted,down,down_extra:spaces.map(space=>({team_id:space.id,entropy:revision,remain:0})),note_versions:1});
         return;
       }
       if (path==='/ai/chat'&&value._method==='POST') {
@@ -104,10 +104,11 @@ export function fixture({ autoApprove=false }={}) {
         if (checksum!==value.sha256) {send({status:'1',message:'校验失败'});return;}
         const id='file-'+uploads.size;
         uploads.set(id,file);
+        uploads.set(value.client_id,file);
         send({data:{id,content_type:file.type,size:file.size,sha256:checksum}});return;
       }
-      if (path==='/media/read'&&uploads.has(value.id)) {
-        const file=uploads.get(value.id);
+      if (path==='/media/read'&&uploads.has(value.id||value.client_id)) {
+        const file=uploads.get(value.id||value.client_id);
         res.writeHead(200,{'Content-Type':file.type});
         res.end(Buffer.from(await file.arrayBuffer()));return;
       }
