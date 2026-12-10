@@ -76,6 +76,9 @@ class Workbench extends StatefulWidget {
 
 class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   TodoController get controller => widget.controller;
+  bool get personalModule => tab == 3 || tab == 4;
+  int get pageTeam =>
+      personalModule ? controller.identity.personal : controller.team;
   int tab = 0;
   DateTime selected = dayOnly(DateTime.now());
   String tag = '', query = '';
@@ -136,14 +139,14 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   void editNote(Item? note) => go(
     NoteEditor(
       controller,
-      note?.team ?? controller.team,
+      note?.team ?? pageTeam,
       note: note,
       section: notesSection,
       parentFolder: currentNotebookFolder?.uid ?? '',
     ),
   );
   void editBill(Item? bill) =>
-      go(BillEditor(controller, bill?.team ?? controller.team, bill: bill));
+      go(BillEditor(controller, bill?.team ?? pageTeam, bill: bill));
 
   void openAiRecord(Fields reference) {
     final team = integer(reference['team_id']);
@@ -175,6 +178,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
   });
 
   void switchSpace(int direction) {
+    if (personalModule) return;
     final spaces = controller.spaces;
     if (spaces.length < 2) return;
     final current = spaces.indexWhere((space) => space.id == controller.team);
@@ -206,8 +210,13 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
         controller.team,
       );
       final serviceTab = tab == 2;
+      final singleSpaceTab = personalModule;
       return SpaceSwipe(
-        enabled: !serviceTab && !drawerOpen && controller.spaces.length > 1,
+        enabled:
+            !serviceTab &&
+            !singleSpaceTab &&
+            !drawerOpen &&
+            controller.spaces.length > 1,
         onSwitch: switchSpace,
         child: Scaffold(
           backgroundColor: Colors.white,
@@ -217,6 +226,10 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
             title: Text(
               tab == 2
                   ? 'AI 对话'
+                  : tab == 3
+                  ? '记账'
+                  : tab == 4
+                  ? '便签'
                   : controller.space.name.isEmpty
                   ? '高效Todo'
                   : controller.space.name,
@@ -258,7 +271,11 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           onDrawerChanged: (value) => setState(() => drawerOpen = value),
           body: KeyedSubtree(
             key: ValueKey(
-              serviceTab ? controller.identity.scope : controller.team,
+              serviceTab
+                  ? controller.identity.scope
+                  : singleSpaceTab
+                  ? pageTeam
+                  : controller.team,
             ),
             child: search
                 ? renderSearch(tasks)
@@ -270,11 +287,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
                       onLogin: () => go(AccountPage(controller)),
                       openRecord: openAiRecord,
                     ),
-                    3 => LedgerPage(
-                      controller,
-                      controller.team,
-                      onEdit: editBill,
-                    ),
+                    3 => LedgerPage(controller, pageTeam, onEdit: editBill),
                     _ => renderNotes(),
                   },
           ),
@@ -336,30 +349,34 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
       child: ListView(
         padding: const EdgeInsets.all(12),
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(14, 14, 14, 12),
-            child: Text(
-              '我的空间',
-              style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700),
-            ),
-          ),
-          for (final space in controller.spaces)
-            ListTile(
-              title: Text(space.name),
-              leading: Icon(
-                space.type == 1 ? Icons.person_outline : Icons.groups_outlined,
+          if (!personalModule) ...[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(14, 14, 14, 12),
+              child: Text(
+                '我的空间',
+                style: TextStyle(fontSize: 27, fontWeight: FontWeight.w700),
               ),
-              selected: controller.team == space.id,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              onTap: () {
-                Navigator.pop(context);
-                selectTab(0);
-                controller.selectSpace(space.id);
-              },
             ),
-          const Divider(height: 22),
+            for (final space in controller.spaces)
+              ListTile(
+                title: Text(space.name),
+                leading: Icon(
+                  space.type == 1
+                      ? Icons.person_outline
+                      : Icons.groups_outlined,
+                ),
+                selected: controller.team == space.id,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                onTap: () {
+                  Navigator.pop(context);
+                  selectTab(0);
+                  controller.selectSpace(space.id);
+                },
+              ),
+            const Divider(height: 22),
+          ],
           if (controller.account != null &&
               (Theme.of(context).platform == TargetPlatform.android ||
                   Theme.of(context).platform == TargetPlatform.iOS))
@@ -387,9 +404,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
             ),
           ),
           _drawerItem(Icons.sell_outlined, '标签与地点', () async {
-            final value = await go<String>(
-              TaxonomyPage(controller, controller.team),
-            );
+            final value = await go<String>(TaxonomyPage(controller, pageTeam));
             if (mounted && value != null) {
               setState(() {
                 tab = 1;
@@ -401,12 +416,12 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           _drawerItem(
             Icons.bar_chart,
             '完成统计',
-            () => go(StatisticsPage(controller, controller.team)),
+            () => go(StatisticsPage(controller, pageTeam)),
           ),
           _drawerItem(
             Icons.delete_outline,
             '回收站',
-            () => go(RecycleBinPage(controller, controller.team)),
+            () => go(RecycleBinPage(controller, pageTeam)),
           ),
           _drawerItem(
             Icons.file_present_outlined,
@@ -896,16 +911,12 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
 
   Widget renderNotes() {
     final quick = notesSection == NoteSection.quick;
-    final folders = notebookFolders(
-      controller.data,
-      controller.team,
-      notesSection,
-    );
+    final folders = notebookFolders(controller.data, pageTeam, notesSection);
     final folder = folders.where((item) => item.uid == noteFolder).firstOrNull;
     final known = folders.map((item) => item.uid).toSet();
     final notes = filterNotes(
       controller.data
-          .list(controller.team, Tables.note)
+          .list(pageTeam, Tables.note)
           .where(
             (note) =>
                 noteSection(note) == notesSection && !isNotebookFolder(note),
@@ -918,7 +929,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           }),
     );
     return PageContent(
-      key: ValueKey((controller.team, notesSection)),
+      key: ValueKey((pageTeam, notesSection)),
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
       children: [
         SegmentedButton<NoteSection>(
@@ -958,7 +969,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
 
   NotebookFolder? get currentNotebookFolder => notebookFolders(
     controller.data,
-    controller.team,
+    pageTeam,
     notesSection,
   ).where((item) => item.uid == noteFolder).firstOrNull;
 
@@ -1012,7 +1023,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
 
   Future<void> createNotebookFolder(String parent) async {
     final section = notesSection,
-        team = controller.team,
+        team = pageTeam,
         scope = controller.identity.scope;
     var draft = '';
     final submitted = await showDialog<String>(
@@ -1055,7 +1066,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           parent: parent,
         );
       });
-      if (mounted && controller.team == team && notesSection == section) {
+      if (mounted && pageTeam == team && notesSection == section) {
         setState(() => noteFolder = uid);
       }
     } on FormatException catch (error) {
@@ -1077,7 +1088,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
     }
     for (final entry in years.entries) {
       yield ExpansionTile(
-        key: PageStorageKey((controller.team, notesSection, entry.key)),
+        key: PageStorageKey((pageTeam, notesSection, entry.key)),
         dense: true,
         visualDensity: VisualDensity.compact,
         tilePadding: const EdgeInsets.symmetric(horizontal: 4),
@@ -1088,7 +1099,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           for (final month in entry.value.entries)
             ExpansionTile(
               key: PageStorageKey((
-                controller.team,
+                pageTeam,
                 notesSection,
                 entry.key,
                 month.key,
@@ -1144,7 +1155,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
           .contains(needle),
     );
     final notes = controller.data
-        .list(controller.team, Tables.note)
+        .list(controller.identity.personal, Tables.note)
         .where(
           (item) =>
               !isNotebookFolder(item) &&
@@ -1154,7 +1165,7 @@ class _WorkbenchState extends State<Workbench> with WidgetsBindingObserver {
               ).toLowerCase().contains(needle),
         );
     final bills = controller.data
-        .list(controller.team, Tables.bill)
+        .list(controller.identity.personal, Tables.bill)
         .where(
           (item) =>
               '${item.name} ${text(item.data['channel'])} ${text(item.data['party'])}'
