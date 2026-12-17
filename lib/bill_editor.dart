@@ -89,7 +89,11 @@ class _BillEditorState extends State<BillEditor> {
     for (final input in [subject, amount, remark]) {
       input.addListener(changed);
     }
-    if (widget.bill == null) locationWork = refreshLocation();
+    if (widget.bill == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) locationWork = refreshLocation();
+      });
+    }
   }
 
   void changed() {
@@ -117,25 +121,26 @@ class _BillEditorState extends State<BillEditor> {
   }
 
   Future<void> refreshLocation() async {
+    if (!mounted) return;
     if (mounted) setState(() => locating = true);
+    BillLocation? value;
+    var failure = '定位未授权或不可用，仍可保存账单';
     try {
-      final value = await (widget.locationLoader ?? locateBill)();
-      if (!mounted) return;
-      if (value != null) {
-        setState(() {
-          location.text = value.label;
-          latitude = value.latitude;
-          longitude = value.longitude;
-          if (widget.bill != null) dirty = true;
-        });
-      } else {
-        message(context, '定位未授权或不可用，仍可保存账单');
-      }
+      value = await (widget.locationLoader ?? locateBill)();
     } catch (_) {
-      if (mounted) message(context, '暂时无法定位，仍可保存账单');
-    } finally {
-      if (mounted) setState(() => locating = false);
+      failure = '暂时无法定位，仍可保存账单';
     }
+    if (!mounted) return;
+    setState(() {
+      locating = false;
+      if (value != null) {
+        location.text = value.label;
+        latitude = value.latitude;
+        longitude = value.longitude;
+        if (widget.bill != null) dirty = true;
+      }
+    });
+    if (value == null) message(context, failure);
   }
 
   Future<void> addOption(String kind) async {
@@ -281,10 +286,6 @@ class _BillEditorState extends State<BillEditor> {
             'income' => '收入方',
             _ => '收支方',
           };
-    final options = {
-      ...billChoices(widget.controller.data, widget.team, kind),
-      value,
-    };
     return Row(
       children: [
         Expanded(
@@ -295,7 +296,10 @@ class _BillEditorState extends State<BillEditor> {
             position: PopupMenuPosition.under,
             onSelected: (next) => selectChoice(kind, next),
             itemBuilder: (_) => [
-              for (final item in options)
+              for (final item in {
+                ...billChoices(widget.controller.data, widget.team, kind),
+                value,
+              })
                 PopupMenuItem(
                   value: item,
                   height: 32,

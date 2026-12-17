@@ -194,17 +194,21 @@ class BillTotals {
   final incomeByParty = <String, ExactAmount>{};
 }
 
-List<String> billChoices(WorkspaceData data, int team, String kind) => {
-  ...(kind == 'channel' ? paymentChannels : paymentParties),
-  ...data.items.values
-      .where((row) => !row.removed && row.table == Tables.billOption)
-      .where((row) => row.data['kind'] == kind)
-      .map((row) => row.name),
-  ...data.items.values
-      .where((row) => !row.removed && row.table == Tables.bill)
-      .map((row) => text(row.data[kind]))
-      .where((name) => name.isNotEmpty),
-}.toList();
+List<String> billChoices(WorkspaceData data, int team, String kind) {
+  final choices = <String>{
+    ...(kind == 'channel' ? paymentChannels : paymentParties),
+  };
+  for (final row in data.items.values) {
+    if (row.removed) continue;
+    if (row.table == Tables.billOption && row.data['kind'] == kind) {
+      choices.add(row.name);
+    } else if (row.table == Tables.bill) {
+      final name = text(row.data[kind]);
+      if (name.isNotEmpty) choices.add(name);
+    }
+  }
+  return choices.toList();
+}
 
 void saveBill(
   WorkspaceData data,
