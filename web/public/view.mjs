@@ -350,7 +350,7 @@ export function noteRows(ctx) {
 
 function noteButton(row,ctx,document=false,custom=false) {
   const at=utcDate(row.data.created_at);
-  return `<button class="note-tile ${document?'document-tile':''} ${ctx.selected===row.uid?'selected':''}" data-act="select" data-id="${h(row.uid)}">
+  return `<button class="note-tile ${document?'document-tile':''} ${ctx.selected===row.uid?'selected':''} ${document&&ctx.noteTabs?.includes(row.uid)?'document-open':''}" data-act="select" data-id="${h(row.uid)}">
     <span class="note-symbol">${icon('notes',document?16:18)}</span><span><strong>${h((document&&!custom&&Number.isFinite(at.getTime())?dateKey(at)+' ':'')+noteTitle(row))}</strong>
     ${document?'':`<small>${h(whenText(at))}</small>`}</span>${document?'':icon('right',16)}</button>`;
 }
@@ -402,7 +402,7 @@ function documentEditor(draft,folders,outlineState) {
     return `<textarea name="body${position}" aria-label="${position?'段落':'正文'}" rows="${rows}"
       maxlength="60000" placeholder="${position?'':'输入 Markdown 正文或粘贴图片…'}">${h(content)}</textarea>`;
   }).join('');
-  return `<form id="note-edit-form" class="note-editor ${isDocument?'document-editor':''}"
+  return `<form id="note-edit-form" data-note-id="${h(draft.uid)}" class="note-editor ${isDocument?'document-editor':''}"
     ${draft.saving?'inert':''}>
     <div class="note-head"><input type="text" name="name" maxlength="100" required aria-label="标题" placeholder="标题" value="${h(draft.title)}">
     <div class="inline-actions">${action('取消','note-edit-cancel',null,'ghost')}
@@ -443,11 +443,17 @@ function notesPage(ctx) {
     `<details class="note-month" data-note-group="month:${h(month)}" ${ctx.noteCollapsed('month:'+month)?'':'open'}><summary>${/^\d{4}-\d\d$/.test(month)?Number(month.slice(5))+' 月':h(month)}</summary>
     ${groups.get(month).map(row=>noteButton(row,ctx,true)).join('')}</details>`).join('')}</details>`).join(''):
     rows.map(row=>noteButton(row,ctx)).join('');
+  const tabs=docs?`<div class="note-tabbar">${ctx.noteTabs?.length?`<div class="note-tabs" role="tablist" aria-label="已打开的文档">
+    ${ctx.noteTabs.map(uid=>{const title=ctx.noteTabTitle?.(uid)||'未命名文档',active=ctx.selected===uid;
+      return `<div class="note-tab ${active?'active':''}" role="presentation"><button type="button" role="tab" id="note-tab-${h(uid)}" aria-controls="note-panel" aria-selected="${active}" tabindex="${active?'0':'-1'}" title="${h(title)}"
+        class="note-tab-button ${active?'active':''}" data-act="note-tab-open" data-id="${h(uid)}"><span class="note-tab-label" data-id="${h(uid)}">${h(title)}</span></button>
+        <button type="button" class="note-tab-close" data-act="note-tab-close" data-id="${h(uid)}" aria-label="关闭：${h(title)}" title="关闭标签">${icon('close',13)}</button></div>`;
+    }).join('')}</div>`:'<div class="note-tab-empty">从左侧选择文档以打开标签</div>'}</div>`:'';
   return `<div class="notes-grid ${selected?'has-selection':''}"><section id="notes-list" class="content-card notes-list" aria-label="便签标题列表">
       ${listMarkup||empty('notes','暂时没有便签','')}</section>
       <div class="notes-divider" data-act="note-resize" role="separator" tabindex="0" aria-label="调整左侧目录宽度"
         aria-orientation="vertical" aria-controls="notes-list" aria-valuemin="188" aria-valuemax="620" aria-valuenow="280"></div>
-      <section class="content-card note-content">${ctx.noteEdit?documentEditor(ctx.noteEdit,folders,outlineState):selected?`<div class="note-head"><div><h2>${h(noteTitle(selected))}</h2>
+      <section class="content-card note-content" id="note-panel" ${docs&&ctx.selected?`role="tabpanel" aria-labelledby="note-tab-${h(ctx.selected)}"`:''}>${tabs}${ctx.noteEdit?documentEditor(ctx.noteEdit,folders,outlineState):selected?`<div class="note-head"><div><h2>${h(noteTitle(selected))}</h2>
       ${history?`<small class="note-meta">
         ${noteParent(selected)?`<span>${h(folders.find(folder=>folder.uid===noteParent(selected))?.path||'')}</span>`:''}
         ${createdLabel?`<time datetime="${created.toISOString()}">创建于 ${h(createdLabel)}</time>`:'<span>创建时间未知</span>'}</small>`:
